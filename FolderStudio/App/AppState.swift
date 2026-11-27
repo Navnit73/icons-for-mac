@@ -76,16 +76,16 @@ public final class AppState {
     public let imageService: ImageProcessingService
     public let iconCatalog: IconCatalogService
     public let emojiCatalog: EmojiCatalogService
-    public let licenseManager: LicenseManager
     public let updaterService: AppUpdaterService
 
     // Navigation & Sheets
     public var selectedSection: SidebarSection = .home
+    public var selectedStudioEmoji: String = "🚀"
+    public var canUndoFolderChange: Bool = false
     public var isCommandPalettePresented: Bool = false
     public var isOpenSourceLicensesPresented: Bool = false
-    public var isProUpgradeSheetPresented: Bool = false
-    public var proPromptFeature: ProFeature? = nil
     public var banner: StatusBannerMessage? = nil
+    private var bannerDismissTask: Task<Void, Never>? = nil
 
     // Shared Active Creator Document (allows "Customize in Creator" from any screen or reopening saved design)
     public var activeCreatorDocument: IconDocument = IconDocument(
@@ -161,7 +161,6 @@ public final class AppState {
         self.imageService = ImageProcessingService(database: db, svgService: self.svgService, emojiService: self.emojiService)
         self.iconCatalog = IconCatalogService.shared
         self.emojiCatalog = EmojiCatalogService.shared
-        self.licenseManager = LicenseManager(defaults: defaults)
         self.updaterService = AppUpdaterService()
 
         // Default to Pure Apple White light theme per user preference
@@ -195,23 +194,27 @@ public final class AppState {
         reloadAllPersistedData()
     }
 
-    // MARK: - Notifications & Pro Gate
+    // MARK: - Notifications
 
     public func showBanner(_ kind: StatusBannerMessage.Kind, title: String, detail: String? = nil, canUndo: Bool = false) {
-        banner = StatusBannerMessage(kind: kind, title: title, detail: detail, canUndo: canUndo)
+        bannerDismissTask?.cancel()
+        let msg = StatusBannerMessage(kind: kind, title: title, detail: detail, canUndo: canUndo)
+        banner = msg
+        // Auto-dismiss non-error banners cleanly after a comfortable reading window
+        if kind != .error {
+            let dismissDelay: UInt64 = canUndo ? 7_500_000_000 : 4_500_000_000
+            let expectedID = msg.id
+            bannerDismissTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: dismissDelay)
+                guard !Task.isCancelled, self?.banner?.id == expectedID else { return }
+                self?.banner = nil
+            }
+        }
     }
 
     public func dismissBanner() {
+        bannerDismissTask?.cancel()
         banner = nil
-    }
-
-    public func requireProFeature(_ feature: ProFeature) -> Bool {
-        if licenseManager.isUnlocked(feature) {
-            return true
-        }
-        proPromptFeature = feature
-        isProUpgradeSheetPresented = true
-        return false
     }
 
     // MARK: - Favorites & Recents
@@ -337,6 +340,7 @@ public final class AppState {
                 previewPNG: previewPNG
             )
             modelContext.insert(activity)
+            canUndoFolderChange = !folderIconService.recentUndoActions.isEmpty
             saveContext()
 
             if !silent {
@@ -358,10 +362,15 @@ public final class AppState {
 
     public func addFoldersToWorkspace(_ urls: [URL]) {
         var added = 0
+        var skippedProtected = 0
         for raw in urls {
             let url = raw.standardizedFileURL
-            let report = permissionManager.validateFolder(at: url)
-            if report.error != nil && !FileManager.default.fileExists(atPath: url.path) { continue }
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else { continue }
+            if permissionManager.isProtectedSystemPath(url) {
+                skippedProtected += 1
+                continue
+            }
             guard !folders.contains(where: { $0.folderPath == url.path }) else { continue }
             let bookmark = permissionManager.bookmarkStorage.createBookmark(for: url)
             let isCustom = folderIconService.hasCustomIcon(at: url)
@@ -382,7 +391,10 @@ public final class AppState {
         }
         if added > 0 {
             saveContext()
-            showBanner(.info, title: "Added \(added) folder\(added == 1 ? "" : "s") to My Folders")
+            let suffix = skippedProtected > 0 ? " (\(skippedProtected) protected system folder skipped)" : ""
+            showBanner(.info, title: "Added \(added) folder\(added == 1 ? "" : "s") to My Folders\(suffix)")
+        } else if skippedProtected > 0 {
+            showBanner(.error, title: "Protected System Folder", detail: "Protected macOS system locations cannot be modified by Folder Studio.")
         }
     }
 
@@ -400,9 +412,10 @@ public final class AppState {
             } else {
                 try folderIconService.restoreDefaultIcon(for: folder.url, bookmarkData: folder.bookmarkData)
             }
-            folder.isCustomized = false
-            folder.appliedIconTitle = "Default macOS Folder"
-            folder.appliedPreviewPNG = FolderIconService.encodeHighResPNG(
+            let restoredCustom = latestBackup?.hadCustomIcon ?? false
+            folder.isCustomized = restoredCustom
+            folder.appliedIconTitle = restoredCustom ? "Restored Prior Icon" : "Default macOS Folder"
+            folder.appliedPreviewPNG = (restoredCustom ? latestBackup?.originalIconPNG : nil) ?? FolderIconService.encodeHighResPNG(
                 from: folderIconService.currentIcon(for: folder.url),
                 dimension: 256
             )
@@ -486,9 +499,11 @@ public final class AppState {
                 if let latestBackup = backups.first(where: { $0.folderPath == undone.folderURL.path && !$0.isRestored }) {
                     latestBackup.restoredAt = Date()
                 }
+                canUndoFolderChange = !folderIconService.recentUndoActions.isEmpty
                 saveContext()
                 showBanner(.success, title: "Undid change on \(undone.folderName)")
             } else {
+                canUndoFolderChange = false
                 showBanner(.info, title: "No recent folder changes to undo")
             }
         } catch {
@@ -506,11 +521,6 @@ public final class AppState {
 
     @discardableResult
     public func saveDesign(_ document: IconDocument, existingDesignID: UUID? = nil) -> CustomDesign? {
-        if existingDesignID == nil && !licenseManager.canSaveAdditionalDesign(currentCount: designs.count) {
-            _ = requireProFeature(.unlimitedDesigns)
-            return nil
-        }
-
         let rendered = imageService.renderDocument(document, pixelDimension: 256, useCache: false)
         let png = FolderIconService.encodeHighResPNG(from: rendered, dimension: 256)
 
@@ -598,10 +608,33 @@ public final class AppState {
     }
 
     public func deleteUploadedImage(_ record: UploadedImageRecord) {
-        let url = database.resolveUploadedImageURL(relativePath: record.relativePath)
-        try? FileManager.default.removeItem(at: url)
+        // Only remove underlying image file from disk if no saved CustomDesign still references it.
+        let isReferencedBySavedDesign = designs.contains { design in
+            guard let doc = design.decodedDocument() else { return false }
+            return doc.layers.contains { $0.imageRelativePath == record.relativePath || $0.svgCustomRelativePath == record.relativePath }
+        }
+        if !isReferencedBySavedDesign {
+            let url = database.resolveUploadedImageURL(relativePath: record.relativePath)
+            try? FileManager.default.removeItem(at: url)
+        }
         modelContext.delete(record)
         saveContext()
+    }
+
+    /// Re-renders a crisp 512px icon when reusing a recent activity item, falling back to stored thumbnail PNG.
+    public func resolveHighResImage(for activity: RecentActivityRecord) -> NSImage? {
+        if let libIcon = iconCatalog.icon(withID: activity.referenceID) {
+            return imageService.renderLibraryIcon(libIcon, pixelDimension: 512)
+        }
+        if let uuid = UUID(uuidString: activity.referenceID),
+           let design = designs.first(where: { $0.designID == uuid }),
+           let doc = design.decodedDocument() {
+            return imageService.renderDocument(doc, pixelDimension: 512, useCache: false)
+        }
+        if let png = activity.previewPNG {
+            return NSImage(data: png)
+        }
+        return nil
     }
 
     // MARK: - Bulk Presets

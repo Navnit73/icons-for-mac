@@ -64,67 +64,87 @@ public struct BulkEditorView: View {
     }
 
     private func executeBulkApply() {
-        guard appState.requireProFeature(.bulkCustomization) else { return }
         isApplying = true
         applyProgress = 0
-        var okCount = 0
-        var failCount = 0
-        let total = max(assignments.count, 1)
+        let currentMode = mode
+        let currentSharedID = sharedIconID
+        let snapshotAssignments = assignments
+        let imageSvc = appState.imageService
+        let catalog = appState.iconCatalog
 
-        for idx in assignments.indices {
-            let item = assignments[idx]
-            let iconID = (mode == .sameForAll) ? sharedIconID : item.assignedIconID
-            guard item.validation.isWritable,
-                  let icon = appState.iconCatalog.icon(withID: iconID) else {
-                assignments[idx].appliedStatus = item.validation.error?.localizedDescription ?? "Skipped"
-                failCount += 1
+        Task { @MainActor in
+            var okCount = 0
+            var failCount = 0
+            let total = max(snapshotAssignments.count, 1)
+
+            for idx in snapshotAssignments.indices {
+                let item = snapshotAssignments[idx]
+                let iconID = (currentMode == .sameForAll) ? currentSharedID : item.assignedIconID
+                guard item.validation.isWritable,
+                      let icon = catalog.icon(withID: iconID) else {
+                    if let liveIdx = assignments.firstIndex(where: { $0.id == item.id }) {
+                        assignments[liveIdx].appliedStatus = item.validation.error?.localizedDescription ?? "Skipped"
+                    }
+                    failCount += 1
+                    applyProgress = Double(idx + 1) / Double(total)
+                    await Task.yield()
+                    continue
+                }
+
+                let rendered = await Task.detached(priority: .userInitiated) {
+                    imageSvc.renderLibraryIcon(icon, pixelDimension: 512)
+                }.value
+
+                let ok = appState.applyIcon(
+                    image: rendered,
+                    to: item.url,
+                    title: icon.title,
+                    source: .bulk,
+                    referenceID: icon.id,
+                    silent: true
+                )
+                if let liveIdx = assignments.firstIndex(where: { $0.id == item.id }) {
+                    assignments[liveIdx].appliedStatus = ok ? "Applied ✓" : "Failed"
+                }
+                if ok { okCount += 1 } else { failCount += 1 }
                 applyProgress = Double(idx + 1) / Double(total)
-                continue
+                await Task.yield()
             }
-            let rendered = appState.imageService.renderLibraryIcon(icon, pixelDimension: 512)
-            let ok = appState.applyIcon(
-                image: rendered,
-                to: item.url,
-                title: icon.title,
-                source: .bulk,
-                referenceID: icon.id,
-                silent: true
-            )
-            if ok {
-                assignments[idx].appliedStatus = "Applied ✓"
-                okCount += 1
-            } else {
-                assignments[idx].appliedStatus = "Failed"
-                failCount += 1
-            }
-            applyProgress = Double(idx + 1) / Double(total)
-        }
 
-        isApplying = false
-        isReviewSheetPresented = false
-        appState.showBanner(
-            failCount == 0 ? .success : .info,
-            title: "Bulk customization complete: \(okCount) updated\(failCount > 0 ? ", \(failCount) skipped" : "")",
-            detail: appState.autoBackupEnabled ? "All original folder icons backed up safely." : nil,
-            canUndo: okCount > 0
-        )
+            isApplying = false
+            isReviewSheetPresented = false
+            appState.showBanner(
+                failCount == 0 ? .success : .info,
+                title: "Bulk customization complete: \(okCount) updated\(failCount > 0 ? ", \(failCount) skipped" : "")",
+                detail: appState.autoBackupEnabled ? "All original folder icons backed up safely." : nil,
+                canUndo: okCount > 0
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var allLibraryIconPickerItems: some View {
+        ForEach(IconCollection.allCases) { coll in
+            Section(coll.rawValue) {
+                ForEach(appState.iconCatalog.icons(in: coll)) { ic in
+                    Text(ic.title).tag(ic.id)
+                }
+            }
+        }
     }
 
     public var body: some View {
-        HSplitView {
-            // Left / Center: Bulk Folder Queue & Assignments
-            VStack(spacing: 0) {
+        GeometryReader { geo in
+            let rulesW: CGFloat = geo.size.width < 760 ? 235 : 285
+            HStack(spacing: 0) {
+                // Left / Center: Bulk Folder Queue & Assignments
+                VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 8) {
-                                Text("Bulk Folder Customization")
-                                    .font(.system(size: 20, weight: .bold, design: .rounded))
-                                    .foregroundStyle(StudioTheme.inkPrimary(scheme))
-                                if !appState.licenseManager.isPro {
-                                    AmberProBadge(text: "PRO")
-                                }
-                            }
+                            Text("Bulk Folder Customization")
+                                .font(.system(size: 20, weight: .bold, design: .rounded))
+                                .foregroundStyle(StudioTheme.inkPrimary(scheme))
                             Text("Customize dozens of Mac folders at once with smart folder-name auto-mapping and pre-apply review.")
                                 .font(.system(size: 12))
                                 .foregroundStyle(StudioTheme.inkSecondary(scheme))
@@ -140,43 +160,78 @@ public struct BulkEditorView: View {
                         .buttonStyle(PrimaryIndigoButtonStyle())
                     }
 
-                    HStack(spacing: 10) {
-                        Picker("Mode", selection: $mode) {
-                            ForEach(AssignmentMode.allCases) { m in Text(m.rawValue).tag(m) }
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(width: 280)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) {
+                            Picker("Mode", selection: $mode) {
+                                ForEach(AssignmentMode.allCases) { m in Text(m.rawValue).tag(m) }
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(width: 260)
 
-                        if mode == .sameForAll {
-                            Picker("Shared Icon", selection: $sharedIconID) {
-                                ForEach(appState.iconCatalog.allIcons.prefix(80)) { ic in
-                                    Text("\(ic.collection.rawValue) — \(ic.title)").tag(ic.id)
+                            if mode == .sameForAll {
+                                Picker("Shared Icon", selection: $sharedIconID) {
+                                    allLibraryIconPickerItems
+                                }
+                                .pickerStyle(.menu)
+                                .frame(minWidth: 140, idealWidth: 200, maxWidth: 230)
+                            } else {
+                                Button {
+                                    runAutoSuggest()
+                                } label: {
+                                    Label("Auto-Suggest", systemImage: "wand.and.stars")
+                                }
+                                .buttonStyle(BlackPillButtonStyle(compact: true))
+                                .disabled(assignments.isEmpty)
+                            }
+
+                            Spacer(minLength: 6)
+
+                            if !assignments.isEmpty {
+                                Button("Clear") { assignments.removeAll() }
+                                    .buttonStyle(SubtleOutlineButtonStyle(compact: true))
+
+                                Button {
+                                    isReviewSheetPresented = true
+                                } label: {
+                                    Label("Review & Apply (\(assignments.count))", systemImage: "checkmark.circle.fill")
+                                }
+                                .buttonStyle(PrimaryIndigoButtonStyle(compact: true))
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Picker("Mode", selection: $mode) {
+                                ForEach(AssignmentMode.allCases) { m in Text(m.rawValue).tag(m) }
+                            }
+                            .pickerStyle(.segmented)
+
+                            HStack(spacing: 8) {
+                                if mode == .sameForAll {
+                                    Picker("Shared Icon", selection: $sharedIconID) {
+                                        allLibraryIconPickerItems
+                                    }
+                                    .pickerStyle(.menu)
+                                } else {
+                                    Button {
+                                        runAutoSuggest()
+                                    } label: {
+                                        Label("Auto-Suggest", systemImage: "wand.and.stars")
+                                    }
+                                    .buttonStyle(BlackPillButtonStyle(compact: true))
+                                    .disabled(assignments.isEmpty)
+                                }
+                                Spacer()
+                                if !assignments.isEmpty {
+                                    Button("Clear") { assignments.removeAll() }
+                                        .buttonStyle(SubtleOutlineButtonStyle(compact: true))
+                                    Button {
+                                        isReviewSheetPresented = true
+                                    } label: {
+                                        Label("Apply (\(assignments.count))", systemImage: "checkmark.circle.fill")
+                                    }
+                                    .buttonStyle(PrimaryIndigoButtonStyle(compact: true))
                                 }
                             }
-                            .pickerStyle(.menu)
-                            .frame(width: 230)
-                        } else {
-                            Button {
-                                runAutoSuggest()
-                            } label: {
-                                Label("Auto-Suggest by Name", systemImage: "wand.and.stars")
-                            }
-                            .buttonStyle(BlackPillButtonStyle(compact: true))
-                            .disabled(assignments.isEmpty)
-                        }
-
-                        Spacer()
-
-                        if !assignments.isEmpty {
-                            Button("Clear Queue") { assignments.removeAll() }
-                                .buttonStyle(SubtleOutlineButtonStyle(compact: true))
-
-                            Button {
-                                isReviewSheetPresented = true
-                            } label: {
-                                Label("Review & Apply (\(assignments.count))", systemImage: "checkmark.circle.fill")
-                            }
-                            .buttonStyle(PrimaryIndigoButtonStyle(compact: true))
                         }
                     }
                 }
@@ -261,12 +316,10 @@ public struct BulkEditorView: View {
 
                                         if mode == .individual {
                                             Picker("", selection: $row.assignedIconID) {
-                                                ForEach(appState.iconCatalog.allIcons.prefix(120)) { ic in
-                                                    Text("\(ic.collection.rawValue): \(ic.title)").tag(ic.id)
-                                                }
+                                                allLibraryIconPickerItems
                                             }
                                             .pickerStyle(.menu)
-                                            .frame(width: 205)
+                                            .frame(minWidth: 120, idealWidth: 165, maxWidth: 205)
                                         }
 
                                         Button {
@@ -285,14 +338,16 @@ public struct BulkEditorView: View {
                     }
                 }
             }
-            .frame(minWidth: 520, maxWidth: .infinity)
-            .background(StudioTheme.canvas(scheme))
-            .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-                handleFolderDrop(providers: providers)
-            }
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                .background(StudioTheme.canvas(scheme))
+                .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+                    handleFolderDrop(providers: providers)
+                }
 
-            // Right Panel: Auto-Mapping Rules & Saved Presets
-            ScrollView {
+                Divider()
+
+                // Right Panel: Auto-Mapping Rules & Saved Presets
+                ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Name-to-Icon Rules")
                         .font(.system(size: 14, weight: .bold, design: .rounded))
@@ -306,9 +361,7 @@ public struct BulkEditorView: View {
                         TextField("Keyword (e.g. clients, invoices)", text: $newRuleKeyword)
                             .textFieldStyle(.roundedBorder)
                         Picker("Icon", selection: $newRuleIconID) {
-                            ForEach(appState.iconCatalog.allIcons.prefix(100)) { ic in
-                                Text("\(ic.collection.rawValue): \(ic.title)").tag(ic.id)
-                            }
+                            allLibraryIconPickerItems
                         }
                         .pickerStyle(.menu)
                         Button {
@@ -395,10 +448,13 @@ public struct BulkEditorView: View {
                         .background(RoundedRectangle(cornerRadius: 9).fill(StudioTheme.elevatedCard(scheme)))
                     }
                 }
-                .padding(16)
+                    .padding(14)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(width: rulesW)
+                .frame(maxHeight: .infinity)
+                .background(StudioTheme.sidebar(scheme))
             }
-            .frame(minWidth: 270, idealWidth: 300, maxWidth: 340)
-            .background(StudioTheme.sidebar(scheme))
         }
         .sheet(isPresented: $isReviewSheetPresented) {
             VStack(alignment: .leading, spacing: 14) {

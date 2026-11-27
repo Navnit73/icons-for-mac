@@ -9,7 +9,6 @@ public struct IconLibraryView: View {
     @State private var searchText: String = ""
     @State private var selectedCollection: IconCollection? = nil
     @State private var selectedStyle: FolderChassisStyle? = nil
-    @State private var onlyFree: Bool = false
     @State private var selectedIcon: IconItem? = nil
 
     public init(appState: AppState) {
@@ -20,8 +19,7 @@ public struct IconLibraryView: View {
         appState.iconCatalog.search(
             query: searchText,
             collection: selectedCollection,
-            style: selectedStyle,
-            onlyFree: onlyFree
+            style: selectedStyle
         )
     }
 
@@ -30,34 +28,56 @@ public struct IconLibraryView: View {
     }
 
     public var body: some View {
-        HSplitView {
-            // Left / Center Grid Browser
-            VStack(spacing: 0) {
+        GeometryReader { geo in
+            let inspectorW: CGFloat = geo.size.width < 760 ? 252 : 300
+            HStack(spacing: 0) {
+                // Left / Center Grid Browser
+                VStack(spacing: 0) {
                 // Header & Controls
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Built-in Icon Library")
-                                .font(.system(size: 20, weight: .bold, design: .rounded))
-                                .foregroundStyle(StudioTheme.inkPrimary(scheme))
-                            Text("\(filteredIcons.count) of \(appState.iconCatalog.allIcons.count) curated macOS folder compositions")
-                                .font(.system(size: 12))
-                                .foregroundStyle(StudioTheme.inkSecondary(scheme))
-                        }
-                        Spacer()
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Built-in Icon Library")
+                                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                                    .foregroundStyle(StudioTheme.inkPrimary(scheme))
+                                Text("\(filteredIcons.count) of \(appState.iconCatalog.allIcons.count) curated macOS folder compositions")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(StudioTheme.inkSecondary(scheme))
+                            }
+                            Spacer()
 
-                        Picker("Style", selection: $selectedStyle) {
-                            Text("All Styles").tag(Optional<FolderChassisStyle>.none)
-                            ForEach(FolderChassisStyle.allCases.filter { $0 != .none }) { style in
-                                Text(style.shortLabel).tag(Optional(style))
+                            Picker("Style", selection: $selectedStyle) {
+                                Text("All Styles").tag(Optional<FolderChassisStyle>.none)
+                                ForEach(FolderChassisStyle.allCases.filter { $0 != .none }) { style in
+                                    Text(style.shortLabel).tag(Optional(style))
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .frame(width: 130)
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Built-in Icon Library")
+                                    .font(.system(size: 19, weight: .bold, design: .rounded))
+                                    .foregroundStyle(StudioTheme.inkPrimary(scheme))
+                                Text("\(filteredIcons.count) of \(appState.iconCatalog.allIcons.count) folder icons")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(StudioTheme.inkSecondary(scheme))
+                            }
+                            HStack(spacing: 10) {
+                                Picker("Style", selection: $selectedStyle) {
+                                    Text("All Styles").tag(Optional<FolderChassisStyle>.none)
+                                    ForEach(FolderChassisStyle.allCases.filter { $0 != .none }) { style in
+                                        Text(style.shortLabel).tag(Optional(style))
+                                    }
+                                }
+                                .pickerStyle(.menu)
+                                .frame(width: 135)
+                                Spacer()
                             }
                         }
-                        .pickerStyle(.menu)
-                        .frame(width: 120)
-
-                        Toggle("Free Only", isOn: $onlyFree)
-                            .toggleStyle(.checkbox)
-                            .font(.system(size: 12, weight: .medium))
                     }
 
                     QuickFilterBar(text: $searchText, placeholder: "Search 320+ folder icons (e.g. developer, pastel, 3D, finance, photos)…")
@@ -100,7 +120,6 @@ public struct IconLibraryView: View {
                             searchText = ""
                             selectedCollection = nil
                             selectedStyle = nil
-                            onlyFree = false
                         }
                         .buttonStyle(SubtleOutlineButtonStyle())
                     }
@@ -114,7 +133,6 @@ public struct IconLibraryView: View {
                                     imageService: appState.imageService,
                                     isSelected: activeIcon?.id == item.id,
                                     isFavorite: appState.favoriteLibraryIconIDs.contains(item.id),
-                                    showProBadge: item.isPro && !appState.licenseManager.isPro,
                                     onSelect: { selectedIcon = item },
                                     onToggleFavorite: { appState.toggleFavoriteLibraryIcon(item.id) }
                                 )
@@ -124,13 +142,16 @@ public struct IconLibraryView: View {
                     }
                 }
             }
-            .frame(minWidth: 520, maxWidth: .infinity)
-            .background(StudioTheme.canvas(scheme))
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                .background(StudioTheme.canvas(scheme))
 
-            // Right Live Preview & Apply Inspector
-            if let icon = activeIcon {
-                IconLibraryInspector(icon: icon, appState: appState)
-                    .frame(minWidth: 290, idealWidth: 320, maxWidth: 360)
+                // Right Live Preview & Apply Inspector
+                if let icon = activeIcon {
+                    Divider()
+                    IconLibraryInspector(icon: icon, appState: appState)
+                        .frame(width: inspectorW)
+                        .frame(maxHeight: .infinity)
+                }
             }
         }
     }
@@ -173,7 +194,6 @@ private struct IconLibraryTile: View {
     let imageService: ImageProcessingService
     let isSelected: Bool
     let isFavorite: Bool
-    let showProBadge: Bool
     let onSelect: () -> Void
     let onToggleFavorite: () -> Void
 
@@ -185,19 +205,14 @@ private struct IconLibraryTile: View {
                         .frame(maxWidth: .infinity)
                         .padding(.top, 6)
 
-                    HStack(spacing: 4) {
-                        if showProBadge {
-                            AmberProBadge(text: "PRO")
-                        }
-                        Button(action: onToggleFavorite) {
-                            Image(systemName: isFavorite ? "star.fill" : "star")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(isFavorite ? StudioTheme.warmAmber : StudioTheme.inkTertiary(scheme))
-                                .padding(4)
-                                .background(Circle().fill(StudioTheme.elevatedCard(scheme).opacity(0.9)))
-                        }
-                        .buttonStyle(.plain)
+                    Button(action: onToggleFavorite) {
+                        Image(systemName: isFavorite ? "star.fill" : "star")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(isFavorite ? StudioTheme.warmAmber : StudioTheme.inkTertiary(scheme))
+                            .padding(4)
+                            .background(Circle().fill(StudioTheme.elevatedCard(scheme).opacity(0.9)))
                     }
+                    .buttonStyle(.plain)
                 }
 
                 VStack(spacing: 2) {
@@ -229,10 +244,6 @@ private struct IconLibraryInspector: View {
     let icon: IconItem
     let appState: AppState
     @State private var previewOnDarkDesktop = false
-
-    private var isLockedPro: Bool {
-        icon.isPro && !appState.licenseManager.isPro
-    }
 
     var body: some View {
         ScrollView {
@@ -277,15 +288,9 @@ private struct IconLibraryInspector: View {
 
                 // Title & Metadata
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(icon.title)
-                            .font(.system(size: 17, weight: .bold, design: .rounded))
-                            .foregroundStyle(StudioTheme.inkPrimary(scheme))
-                        Spacer()
-                        if icon.isPro {
-                            AmberProBadge(text: "PRO")
-                        }
-                    }
+                    Text(icon.title)
+                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .foregroundStyle(StudioTheme.inkPrimary(scheme))
                     HStack(spacing: 6) {
                         Label(icon.collection.rawValue, systemImage: icon.collection.systemImage)
                             .font(.system(size: 11.5, weight: .medium))
@@ -304,15 +309,12 @@ private struct IconLibraryInspector: View {
                 // Actions
                 VStack(spacing: 8) {
                     Button {
-                        if isLockedPro && !appState.requireProFeature(.fullIconLibrary) {
-                            return
-                        }
                         let rendered = appState.imageService.renderLibraryIcon(icon, pixelDimension: 512)
                         appState.pickAndApplyIcon(image: rendered, title: icon.title, source: .library, referenceID: icon.id)
                     } label: {
                         HStack {
-                            Image(systemName: isLockedPro ? "lock.fill" : "folder.badge.gearshape")
-                            Text(isLockedPro ? "Unlock Pro to Apply" : "Apply to Folder…")
+                            Image(systemName: "folder.badge.gearshape")
+                            Text("Apply to Folder…")
                         }
                         .frame(maxWidth: .infinity)
                     }

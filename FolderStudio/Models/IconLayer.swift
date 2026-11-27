@@ -82,13 +82,51 @@ public struct BackgroundConfig: Codable, Equatable, Sendable {
 }
 
 public enum ImageMaskShape: String, Codable, CaseIterable, Identifiable, Sendable {
-    case none = "None"
-    case square = "Square"
+    case fullFolder = "Full Folder"
+    case folderFitted = "Front Pocket"
     case roundedSquare = "Rounded"
     case circle = "Circle"
-    case folderFitted = "Folder Fit"
+    case square = "Square"
+    case none = "Free"
 
     public var id: String { rawValue }
+
+    public var shortLabel: String {
+        switch self {
+        case .fullFolder: return "Full Folder"
+        case .folderFitted: return "Front Fit"
+        case .roundedSquare: return "Rounded"
+        case .circle: return "Circle"
+        case .square: return "Square"
+        case .none: return "Free"
+        }
+    }
+
+    public var coverageDescription: String {
+        switch self {
+        case .fullFolder: return "Cover the entire macOS folder silhouette including the top tab"
+        case .folderFitted: return "Fill the front pocket edge-to-edge while keeping a colored folder tab"
+        case .roundedSquare: return "Inset image inside a rounded card on the folder"
+        case .circle: return "Circular photo badge centered on the folder"
+        case .square: return "Sharp-edged square photo frame on the folder"
+        case .none: return "Unmasked image floating over the folder"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .fullFolder: return "folder.fill"
+        case .folderFitted: return "rectangle.bottomhalf.inset.filled"
+        case .roundedSquare: return "square.inset.filled"
+        case .circle: return "circle.inset.filled"
+        case .square: return "square.fill"
+        case .none: return "photo"
+        }
+    }
+
+    public var coversEntireFolder: Bool {
+        self == .fullFolder
+    }
 }
 
 public enum EmojiBackgroundShape: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -270,6 +308,11 @@ public struct IconLayer: Codable, Identifiable, Equatable, Sendable {
     public var saturation: Double
     public var maskShape: ImageMaskShape
     public var maskCornerRadius: Double
+    public var imageFolderDepthIntensity: Double
+    public var imageColorTintOpacity: Double
+    public var imageColorTint: CodableColor
+    public var imageShowTabCrease: Bool
+    public var imageFinishStyle: FolderChassisStyle
 
     // SVG Icon payload
     public var svgCollection: String? // "lucide", "tabler", "phosphor", "custom"
@@ -329,8 +372,13 @@ public struct IconLayer: Codable, Identifiable, Equatable, Sendable {
         brightness: Double = 0,
         contrast: Double = 1.0,
         saturation: Double = 1.0,
-        maskShape: ImageMaskShape = .roundedSquare,
+        maskShape: ImageMaskShape = .fullFolder,
         maskCornerRadius: Double = 32,
+        imageFolderDepthIntensity: Double = 0.55,
+        imageColorTintOpacity: Double = 0.0,
+        imageColorTint: CodableColor = .deepIndigo,
+        imageShowTabCrease: Bool = true,
+        imageFinishStyle: FolderChassisStyle = .threeD,
         svgCollection: String? = "lucide",
         svgAssetName: String? = "sparkles",
         svgCustomRelativePath: String? = nil,
@@ -348,7 +396,7 @@ public struct IconLayer: Codable, Identifiable, Equatable, Sendable {
         textAlignment: TextAlignOption = .center,
         shapeKind: VectorShapeKind = .roundedRect,
         shapeFillColor: CodableColor = .warmAmber,
-        badgeText: String = "PRO",
+        badgeText: String = "NEW",
         badgeBackgroundColor: CodableColor = .warmAmber,
         badgeTextColor: CodableColor = .richBlack
     ) {
@@ -383,6 +431,11 @@ public struct IconLayer: Codable, Identifiable, Equatable, Sendable {
         self.saturation = saturation
         self.maskShape = maskShape
         self.maskCornerRadius = maskCornerRadius
+        self.imageFolderDepthIntensity = imageFolderDepthIntensity
+        self.imageColorTintOpacity = imageColorTintOpacity
+        self.imageColorTint = imageColorTint
+        self.imageShowTabCrease = imageShowTabCrease
+        self.imageFinishStyle = imageFinishStyle
         self.svgCollection = svgCollection
         self.svgAssetName = svgAssetName
         self.svgCustomRelativePath = svgCustomRelativePath
@@ -403,6 +456,78 @@ public struct IconLayer: Codable, Identifiable, Equatable, Sendable {
         self.badgeText = badgeText
         self.badgeBackgroundColor = badgeBackgroundColor
         self.badgeTextColor = badgeTextColor
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        kind = try c.decode(IconLayerKind.self, forKey: .kind)
+        isVisible = try c.decodeIfPresent(Bool.self, forKey: .isVisible) ?? true
+        isLocked = try c.decodeIfPresent(Bool.self, forKey: .isLocked) ?? false
+        offsetX = try c.decodeIfPresent(Double.self, forKey: .offsetX) ?? 0
+        offsetY = try c.decodeIfPresent(Double.self, forKey: .offsetY) ?? 0
+        scale = try c.decodeIfPresent(Double.self, forKey: .scale) ?? 1.0
+        rotation = try c.decodeIfPresent(Double.self, forKey: .rotation) ?? 0
+        opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 1.0
+        blurRadius = try c.decodeIfPresent(Double.self, forKey: .blurRadius) ?? 0
+        dropShadow = try c.decodeIfPresent(ShadowEffect.self, forKey: .dropShadow) ?? ShadowEffect()
+        innerShadow = try c.decodeIfPresent(ShadowEffect.self, forKey: .innerShadow) ?? ShadowEffect()
+        border = try c.decodeIfPresent(BorderEffect.self, forKey: .border) ?? BorderEffect()
+        glow = try c.decodeIfPresent(GlowEffect.self, forKey: .glow) ?? GlowEffect()
+        background = try c.decodeIfPresent(BackgroundConfig.self, forKey: .background) ?? BackgroundConfig()
+        folderStyle = try c.decodeIfPresent(FolderChassisStyle.self, forKey: .folderStyle) ?? .classic
+        folderPrimaryColor = try c.decodeIfPresent(CodableColor.self, forKey: .folderPrimaryColor) ?? .deepIndigo
+        folderSecondaryColor = try c.decodeIfPresent(CodableColor.self, forKey: .folderSecondaryColor) ?? CodableColor(hex: "#2B1C9E")
+        folderTabColor = try c.decodeIfPresent(CodableColor.self, forKey: .folderTabColor) ?? CodableColor(hex: "#5240E8")
+        imageRelativePath = try c.decodeIfPresent(String.self, forKey: .imageRelativePath)
+        imageOriginalFilename = try c.decodeIfPresent(String.self, forKey: .imageOriginalFilename)
+        removeBackground = try c.decodeIfPresent(Bool.self, forKey: .removeBackground) ?? false
+        imageCropOffsetX = try c.decodeIfPresent(Double.self, forKey: .imageCropOffsetX) ?? 0
+        imageCropOffsetY = try c.decodeIfPresent(Double.self, forKey: .imageCropOffsetY) ?? 0
+        imageCropZoom = try c.decodeIfPresent(Double.self, forKey: .imageCropZoom) ?? 1.0
+        brightness = try c.decodeIfPresent(Double.self, forKey: .brightness) ?? 0
+        contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? 1.0
+        saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 1.0
+        if let rawMask = try c.decodeIfPresent(String.self, forKey: .maskShape) {
+            if let parsed = ImageMaskShape(rawValue: rawMask) {
+                maskShape = parsed
+            } else if rawMask == "Folder Fit" {
+                maskShape = .folderFitted
+            } else if rawMask == "None" {
+                maskShape = .none
+            } else {
+                maskShape = .fullFolder
+            }
+        } else {
+            maskShape = .fullFolder
+        }
+        maskCornerRadius = try c.decodeIfPresent(Double.self, forKey: .maskCornerRadius) ?? 32
+        imageFolderDepthIntensity = try c.decodeIfPresent(Double.self, forKey: .imageFolderDepthIntensity) ?? 0.55
+        imageColorTintOpacity = try c.decodeIfPresent(Double.self, forKey: .imageColorTintOpacity) ?? 0.0
+        imageColorTint = try c.decodeIfPresent(CodableColor.self, forKey: .imageColorTint) ?? .deepIndigo
+        imageShowTabCrease = try c.decodeIfPresent(Bool.self, forKey: .imageShowTabCrease) ?? true
+        imageFinishStyle = try c.decodeIfPresent(FolderChassisStyle.self, forKey: .imageFinishStyle) ?? .threeD
+        svgCollection = try c.decodeIfPresent(String.self, forKey: .svgCollection)
+        svgAssetName = try c.decodeIfPresent(String.self, forKey: .svgAssetName)
+        svgCustomRelativePath = try c.decodeIfPresent(String.self, forKey: .svgCustomRelativePath)
+        svgTintColor = try c.decodeIfPresent(CodableColor.self, forKey: .svgTintColor) ?? .pureWhite
+        svgPreserveOriginalColors = try c.decodeIfPresent(Bool.self, forKey: .svgPreserveOriginalColors) ?? false
+        emojiCharacter = try c.decodeIfPresent(String.self, forKey: .emojiCharacter) ?? "🚀"
+        emojiProvider = try c.decodeIfPresent(EmojiProviderID.self, forKey: .emojiProvider) ?? .appleNative
+        emojiBackgroundShape = try c.decodeIfPresent(EmojiBackgroundShape.self, forKey: .emojiBackgroundShape) ?? .none
+        emojiBackgroundColor = try c.decodeIfPresent(CodableColor.self, forKey: .emojiBackgroundColor) ?? .pureWhite
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        fontFamily = try c.decodeIfPresent(String.self, forKey: .fontFamily) ?? "SF Pro Rounded"
+        fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 72
+        fontWeight = try c.decodeIfPresent(TextWeightOption.self, forKey: .fontWeight) ?? .bold
+        textColor = try c.decodeIfPresent(CodableColor.self, forKey: .textColor) ?? .pureWhite
+        textAlignment = try c.decodeIfPresent(TextAlignOption.self, forKey: .textAlignment) ?? .center
+        shapeKind = try c.decodeIfPresent(VectorShapeKind.self, forKey: .shapeKind) ?? .roundedRect
+        shapeFillColor = try c.decodeIfPresent(CodableColor.self, forKey: .shapeFillColor) ?? .warmAmber
+        badgeText = try c.decodeIfPresent(String.self, forKey: .badgeText) ?? "NEW"
+        badgeBackgroundColor = try c.decodeIfPresent(CodableColor.self, forKey: .badgeBackgroundColor) ?? .warmAmber
+        badgeTextColor = try c.decodeIfPresent(CodableColor.self, forKey: .badgeTextColor) ?? .richBlack
     }
 
     public static func defaultBackground() -> IconLayer {

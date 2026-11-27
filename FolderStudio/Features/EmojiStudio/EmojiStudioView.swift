@@ -16,7 +16,6 @@ public struct EmojiStudioView: View {
     @State private var searchText: String = ""
     @State private var filterTab: EmojiFilterTab = .all
     @State private var selectedCategory: EmojiCategory? = nil
-    @State private var selectedEmoji: String = "🚀"
 
     // Multi-emoji batch queue
     @State private var multiSelectMode: Bool = false
@@ -115,44 +114,79 @@ public struct EmojiStudioView: View {
     }
 
     public var body: some View {
-        HSplitView {
-            // Left: Searchable 15-Category Emoji Browser
-            VStack(spacing: 0) {
+        GeometryReader { geo in
+            let inspectorW: CGFloat = geo.size.width < 760 ? 255 : 310
+            HStack(spacing: 0) {
+                // Left: Searchable 15-Category Emoji Browser
+                VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Emoji Studio")
+                                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                                    .foregroundStyle(StudioTheme.inkPrimary(scheme))
+                                Text("\(appState.emojiCatalog.allEmojis.count) searchable emojis across 15 categories")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(StudioTheme.inkSecondary(scheme))
+                            }
+                            Spacer()
+
+                            // Modular Provider Switcher
+                            Picker("Artwork", selection: $appState.preferredEmojiProvider) {
+                                ForEach(EmojiProviderID.allCases) { p in
+                                    Text(p == .appleNative ? "Apple Native" : "Twemoji SVG").tag(p)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(width: 210)
+
+                            Toggle("Multi-Select", isOn: $multiSelectMode)
+                                .toggleStyle(.checkbox)
+                                .font(.system(size: 12, weight: .medium))
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
                             Text("Emoji Studio")
                                 .font(.system(size: 20, weight: .bold, design: .rounded))
                                 .foregroundStyle(StudioTheme.inkPrimary(scheme))
-                            Text("\(appState.emojiCatalog.allEmojis.count) searchable emojis across 15 categories")
-                                .font(.system(size: 12))
-                                .foregroundStyle(StudioTheme.inkSecondary(scheme))
-                        }
-                        Spacer()
-
-                        // Modular Provider Switcher
-                        Picker("Artwork", selection: $appState.preferredEmojiProvider) {
-                            ForEach(EmojiProviderID.allCases) { p in
-                                Text(p == .appleNative ? "Apple Native" : "Twemoji SVG").tag(p)
+                            HStack {
+                                Picker("", selection: $appState.preferredEmojiProvider) {
+                                    ForEach(EmojiProviderID.allCases) { p in
+                                        Text(p == .appleNative ? "Apple" : "Twemoji").tag(p)
+                                    }
+                                }
+                                .pickerStyle(.segmented)
+                                .labelsHidden()
+                                .frame(maxWidth: 165)
+                                Toggle("Multi-Select", isOn: $multiSelectMode)
+                                    .toggleStyle(.checkbox)
+                                    .font(.system(size: 12, weight: .medium))
+                                Spacer()
                             }
                         }
-                        .pickerStyle(.segmented)
-                        .frame(width: 220)
-
-                        Toggle("Multi-Select", isOn: $multiSelectMode)
-                            .toggleStyle(.checkbox)
-                            .font(.system(size: 12, weight: .medium))
                     }
 
-                    HStack(spacing: 10) {
-                        QuickFilterBar(text: $searchText, placeholder: "Search emoji by name or keyword (e.g. rocket, finance, code, heart)…")
-                        Picker("", selection: $filterTab) {
-                            ForEach(EmojiFilterTab.allCases) { tab in
-                                Text(tab.rawValue).tag(tab)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) {
+                            QuickFilterBar(text: $searchText, placeholder: "Search emoji by name or keyword…")
+                            Picker("", selection: $filterTab) {
+                                ForEach(EmojiFilterTab.allCases) { tab in
+                                    Text(tab.rawValue).tag(tab)
+                                }
                             }
+                            .pickerStyle(.segmented)
+                            .frame(width: 195)
                         }
-                        .pickerStyle(.segmented)
-                        .frame(width: 210)
+                        VStack(spacing: 8) {
+                            QuickFilterBar(text: $searchText, placeholder: "Search emoji by name or keyword…")
+                            Picker("", selection: $filterTab) {
+                                ForEach(EmojiFilterTab.allCases) { tab in
+                                    Text(tab.rawValue).tag(tab)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                        }
                     }
 
                     if filterTab == .all {
@@ -190,11 +224,26 @@ public struct EmojiStudioView: View {
                             }
                             Spacer()
                             Button("Save All (\(queuedEmojis.count))") {
+                                var savedCount = 0
+                                var remaining: [String] = []
+                                var hitLimit = false
                                 for em in queuedEmojis {
+                                    if hitLimit {
+                                        remaining.append(em)
+                                        continue
+                                    }
                                     let doc = buildDocument(for: em)
-                                    _ = appState.saveDesign(doc)
+                                    if appState.saveDesign(doc) != nil {
+                                        savedCount += 1
+                                    } else {
+                                        hitLimit = true
+                                        remaining.append(em)
+                                    }
                                 }
-                                queuedEmojis.removeAll()
+                                queuedEmojis = remaining
+                                if savedCount > 0 {
+                                    appState.showBanner(.success, title: "Saved \(savedCount) emoji design\(savedCount == 1 ? "" : "s") to My Designs")
+                                }
                             }
                             .buttonStyle(PrimaryIndigoButtonStyle(compact: true))
                             .disabled(queuedEmojis.isEmpty)
@@ -215,12 +264,12 @@ public struct EmojiStudioView: View {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 68, maximum: 82), spacing: 10)], spacing: 10) {
                         ForEach(displayedEmojis) { item in
-                            let isChosen = selectedEmoji == item.character
+                            let isChosen = appState.selectedStudioEmoji == item.character
                             let isQueued = queuedEmojis.contains(item.character)
                             let isFav = appState.favoriteEmojis.contains(item.character)
 
                             Button {
-                                selectedEmoji = item.character
+                                appState.selectedStudioEmoji = item.character
                                 appState.recordEmojiUsed(item.character)
                                 if multiSelectMode {
                                     if let idx = queuedEmojis.firstIndex(of: item.character) {
@@ -269,12 +318,15 @@ public struct EmojiStudioView: View {
                     .padding(18)
                 }
             }
-            .frame(minWidth: 480, maxWidth: .infinity)
-            .background(StudioTheme.canvas(scheme))
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                .background(StudioTheme.canvas(scheme))
 
-            // Right: Live Folder Preview & Customizer
-            ScrollView {
-                let liveDoc = buildDocument(for: selectedEmoji)
+                Divider()
+
+                // Right: Live Folder Preview & Customizer
+                ScrollView {
+                let currentEmoji = appState.selectedStudioEmoji
+                let liveDoc = buildDocument(for: currentEmoji)
                 VStack(alignment: .leading, spacing: 14) {
                     // Live Preview
                     ZStack(alignment: .topTrailing) {
@@ -297,9 +349,9 @@ public struct EmojiStudioView: View {
                         )
 
                         Button {
-                            appState.toggleFavoriteEmoji(selectedEmoji)
+                            appState.toggleFavoriteEmoji(currentEmoji)
                         } label: {
-                            let isFav = appState.favoriteEmojis.contains(selectedEmoji)
+                            let isFav = appState.favoriteEmojis.contains(currentEmoji)
                             Image(systemName: isFav ? "star.fill" : "star")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(isFav ? StudioTheme.warmAmber : StudioTheme.inkTertiary(scheme))
@@ -313,9 +365,9 @@ public struct EmojiStudioView: View {
                     // Action Buttons
                     VStack(spacing: 8) {
                         Button {
-                            appState.recordEmojiUsed(selectedEmoji)
+                            appState.recordEmojiUsed(currentEmoji)
                             let img = appState.imageService.renderDocument(liveDoc, pixelDimension: 512, useCache: false)
-                            appState.pickAndApplyIcon(image: img, title: liveDoc.name, source: .emoji, referenceID: selectedEmoji)
+                            appState.pickAndApplyIcon(image: img, title: liveDoc.name, source: .emoji, referenceID: currentEmoji)
                         } label: {
                             Label("Apply to Folder…", systemImage: "folder.badge.gearshape")
                                 .frame(maxWidth: .infinity)
@@ -326,7 +378,8 @@ public struct EmojiStudioView: View {
                             Button {
                                 _ = appState.saveDesign(liveDoc)
                             } label: {
-                                Label("Save Design", systemImage: "square.and.arrow.down")
+                                Label("Save", systemImage: "square.and.arrow.down")
+                                    .lineLimit(1)
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(BlackPillButtonStyle(compact: true))
@@ -334,7 +387,8 @@ public struct EmojiStudioView: View {
                             Button {
                                 appState.openDocumentInCreator(liveDoc)
                             } label: {
-                                Label("Edit Layers", systemImage: "slider.horizontal.3")
+                                Label("Layers", systemImage: "slider.horizontal.3")
+                                    .lineLimit(1)
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(SubtleOutlineButtonStyle(compact: true))
@@ -462,10 +516,13 @@ public struct EmojiStudioView: View {
                             .foregroundStyle(StudioTheme.inkTertiary(scheme))
                     }
                 }
-                .padding(18)
+                    .padding(16)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(width: inspectorW)
+                .frame(maxHeight: .infinity)
+                .background(StudioTheme.sidebar(scheme))
             }
-            .frame(minWidth: 300, idealWidth: 330, maxWidth: 370)
-            .background(StudioTheme.sidebar(scheme))
         }
     }
 }

@@ -37,7 +37,7 @@ public struct FolderManagerView: View {
                 }
                 Spacer()
                 QuickFilterBar(text: $searchText, placeholder: "Filter folders…")
-                    .frame(width: 230)
+                    .frame(minWidth: 140, idealWidth: 200, maxWidth: 230)
                 Button {
                     let urls = appState.permissionManager.pickFolders(allowsMultiple: true, title: "Add Folders to My Folders", prompt: "Add")
                     appState.addFoldersToWorkspace(urls)
@@ -190,7 +190,7 @@ private struct FolderManagerRow: View {
                         Label("Restore", systemImage: "arrow.uturn.backward")
                     }
                     .buttonStyle(SubtleOutlineButtonStyle(compact: true))
-                    .disabled(!validation.isWritable)
+                    .disabled(!validation.isWritable || (!folder.isCustomized && !appState.folderIconService.hasCustomIcon(at: folder.url)))
 
                     Button {
                         appState.removeFolderFromHistory(folder)
@@ -311,13 +311,12 @@ private struct ReplaceFolderIconSheet: View {
                         }
                     }
 
-                    Text("Built-in Library")
+                    Text("Built-in Library (\(icons.count))")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(StudioTheme.inkSecondary(scheme))
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 94), spacing: 10)], spacing: 10) {
-                        ForEach(icons.prefix(60)) { icon in
+                        ForEach(icons) { icon in
                             Button {
-                                if icon.isPro && !appState.requireProFeature(.fullIconLibrary) { return }
                                 let img = appState.imageService.renderLibraryIcon(icon, pixelDimension: 512)
                                 appState.applyIcon(image: img, to: folder.url, title: icon.title, source: .library, referenceID: icon.id)
                                 dismiss()

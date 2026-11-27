@@ -28,22 +28,37 @@ if [ -n "${DEVELOPER_ID_APP:-}" ]; then
 fi
 
 echo "==> Preparing DMG staging directory..."
-rm -rf "$STAGING_DIR" "$DMG_PATH"
+RW_DMG_PATH="$BUILD_DIR/FolderStudio-${VERSION}-rw.dmg"
+rm -rf "$STAGING_DIR" "$DMG_PATH" "$RW_DMG_PATH"
 mkdir -p "$STAGING_DIR"
 cp -R "$APP_BUNDLE" "$STAGING_DIR/"
 ln -s /Applications "$STAGING_DIR/Applications"
 cp "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$STAGING_DIR/Third-Party Licenses.md"
+if [ -f "$APP_BUNDLE/Contents/Resources/AppIcon.icns" ]; then
+  cp "$APP_BUNDLE/Contents/Resources/AppIcon.icns" "$STAGING_DIR/.VolumeIcon.icns"
+fi
 
-echo "==> Creating compressed UDZO DMG at $DMG_PATH..."
+echo "==> Creating DMG with custom Folder Studio volume icon..."
 hdiutil create \
   -volname "Folder Studio ${VERSION}" \
   -srcfolder "$STAGING_DIR" \
   -ov \
-  -format UDZO \
-  -imagekey zlib-level=9 \
-  "$DMG_PATH"
+  -format UDRW \
+  "$RW_DMG_PATH" > /dev/null
 
-rm -rf "$STAGING_DIR"
+MOUNT_DIR="$(mktemp -d /tmp/folderstudio-dmg-mount.XXXXXX)"
+hdiutil attach -readwrite -noverify -noautoopen -mountpoint "$MOUNT_DIR" "$RW_DMG_PATH" > /dev/null
+if [ -x /usr/bin/SetFile ] && [ -f "$MOUNT_DIR/.VolumeIcon.icns" ]; then
+  /usr/bin/SetFile -a C "$MOUNT_DIR"
+  /usr/bin/SetFile -a V "$MOUNT_DIR/.VolumeIcon.icns"
+fi
+sync
+hdiutil detach "$MOUNT_DIR" > /dev/null
+rmdir "$MOUNT_DIR" 2>/dev/null || true
+
+echo "==> Compressing UDZO DMG at $DMG_PATH..."
+hdiutil convert "$RW_DMG_PATH" -format UDZO -imagekey zlib-level=9 -o "$DMG_PATH" > /dev/null
+rm -rf "$STAGING_DIR" "$RW_DMG_PATH"
 
 if [ -n "${DEVELOPER_ID_APP:-}" ]; then
   echo "==> Signing DMG with Developer ID..."

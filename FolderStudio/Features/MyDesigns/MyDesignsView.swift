@@ -32,7 +32,7 @@ public struct MyDesignsView: View {
                 }
                 Spacer()
                 QuickFilterBar(text: $searchText, placeholder: "Search saved designs…")
-                    .frame(width: 240)
+                    .frame(minWidth: 140, idealWidth: 210, maxWidth: 240)
                 Button {
                     appState.activeEditingDesignID = nil
                     appState.selectedSection = .customCreator
@@ -279,6 +279,7 @@ public struct FavoritesView: View {
                                             .font(.system(size: 11, weight: .medium))
                                             .lineLimit(1)
                                         Button("Use") {
+                                            appState.selectedStudioEmoji = item.character
                                             appState.recordEmojiUsed(item.character)
                                             appState.selectedSection = .emojiStudio
                                         }
@@ -348,6 +349,7 @@ public struct RecentlyUsedView: View {
                                 HStack(spacing: 8) {
                                     ForEach(appState.recentEmojis, id: \.self) { em in
                                         Button {
+                                            appState.selectedStudioEmoji = em
                                             appState.selectedSection = .emojiStudio
                                         } label: {
                                             Text(em)
@@ -412,14 +414,16 @@ public struct RecentlyUsedView: View {
                                             .font(.system(size: 11))
                                             .foregroundStyle(StudioTheme.inkTertiary(scheme))
 
-                                        if let png = act.previewPNG, let img = NSImage(data: png) {
+                                        if act.previewPNG != nil || appState.iconCatalog.icon(withID: act.referenceID) != nil {
                                             Button("Reuse") {
-                                                appState.pickAndApplyIcon(
-                                                    image: img,
-                                                    title: act.title,
-                                                    source: IconSourceKind(rawValue: act.kind) ?? .library,
-                                                    referenceID: act.referenceID
-                                                )
+                                                if let img = appState.resolveHighResImage(for: act) {
+                                                    appState.pickAndApplyIcon(
+                                                        image: img,
+                                                        title: act.title,
+                                                        source: IconSourceKind(rawValue: act.kind) ?? .library,
+                                                        referenceID: act.referenceID
+                                                    )
+                                                }
                                             }
                                             .buttonStyle(SubtleOutlineButtonStyle(compact: true))
                                         }

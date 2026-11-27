@@ -185,9 +185,6 @@ public final class SVGRenderingService: @unchecked Sendable {
         if let transform = node.transform {
             ctx.concatenate(transform)
         }
-        if merged.opacity < 1.0 {
-            ctx.setAlpha(CGFloat(max(0, min(1, merged.opacity))))
-        }
 
         if let path = node.path {
             // Fill
@@ -199,9 +196,9 @@ public final class SVGRenderingService: @unchecked Sendable {
                 } else {
                     ctx.clip()
                 }
-                drawGradient(grad, boundingBox: path.boundingBoxOfPath, in: ctx, opacity: merged.fillOpacity)
+                drawGradient(grad, boundingBox: path.boundingBoxOfPath, in: ctx, opacity: merged.fillOpacity * merged.opacity)
                 ctx.restoreGState()
-            } else if let fillColor = resolvePaint(merged.fill, overrideTint: overrideTint, opacity: merged.fillOpacity) {
+            } else if let fillColor = resolvePaint(merged.fill, overrideTint: overrideTint, opacity: merged.fillOpacity * merged.opacity) {
                 ctx.saveGState()
                 ctx.addPath(path)
                 ctx.setFillColor(fillColor)
@@ -215,7 +212,7 @@ public final class SVGRenderingService: @unchecked Sendable {
 
             // Stroke
             if merged.strokeWidth > 0,
-               let strokeColor = resolvePaint(merged.stroke, overrideTint: overrideTint, opacity: merged.strokeOpacity) {
+               let strokeColor = resolvePaint(merged.stroke, overrideTint: overrideTint, opacity: merged.strokeOpacity * merged.opacity) {
                 ctx.saveGState()
                 ctx.addPath(path)
                 ctx.setStrokeColor(strokeColor)
@@ -328,8 +325,8 @@ private struct SVGStyle {
         if child.fillOpacitySpecified { out.fillOpacity = child.fillOpacity; out.fillOpacitySpecified = true }
         if child.strokeOpacitySpecified { out.strokeOpacity = child.strokeOpacity; out.strokeOpacitySpecified = true }
         if child.fillRuleSpecified { out.fillRuleEvenOdd = child.fillRuleEvenOdd; out.fillRuleSpecified = true }
-        out.opacity = child.opacity
-        out.displayNone = child.displayNone
+        out.opacity = max(0, min(1, self.opacity * child.opacity))
+        out.displayNone = self.displayNone || child.displayNone
         return out
     }
 }
@@ -375,9 +372,13 @@ private final class NativeSVGParser: NSObject, XMLParserDelegate {
     private var rootNode = SVGNode()
     private var rootStyle = SVGStyle()
     private var nodeStack: [SVGNode] = []
-    private var inDefs = false
+    private var skipDepth = 0
     private var currentGradient: SVGGradientDef?
     private var gradients: [String: SVGGradientDef] = [:]
+
+    private static let nonRenderContainerTags: Set<String> = [
+        "defs", "clippath", "mask", "title", "desc", "metadata", "symbol", "style", "pattern", "filter"
+    ]
 
     func parse(data: Data) -> ParsedSVGDocument? {
         let xml = XMLParser(data: data)
@@ -413,8 +414,8 @@ private final class NativeSVGParser: NSObject, XMLParserDelegate {
             return
         }
 
-        if tag == "defs" || tag == "clippath" || tag == "mask" || tag == "title" || tag == "desc" || tag == "metadata" {
-            inDefs = true
+        if Self.nonRenderContainerTags.contains(tag) {
+            skipDepth += 1
             return
         }
 
@@ -443,7 +444,7 @@ private final class NativeSVGParser: NSObject, XMLParserDelegate {
             return
         }
 
-        if inDefs { return }
+        if skipDepth > 0 { return }
 
         let node = SVGNode()
         node.style = Self.parseStyle(attrs, isRoot: false)
@@ -536,11 +537,11 @@ private final class NativeSVGParser: NSObject, XMLParserDelegate {
             currentGradient = nil
             return
         }
-        if tag == "defs" || tag == "clippath" || tag == "mask" || tag == "title" || tag == "desc" || tag == "metadata" {
-            inDefs = false
+        if Self.nonRenderContainerTags.contains(tag) {
+            skipDepth = max(0, skipDepth - 1)
             return
         }
-        if inDefs { return }
+        if skipDepth > 0 { return }
         if nodeStack.count > 1 && tag != "svg" && tag != "stop" {
             nodeStack.removeLast()
         }

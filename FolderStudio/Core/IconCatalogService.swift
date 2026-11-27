@@ -19,12 +19,11 @@ public final class IconCatalogService: @unchecked Sendable {
         allIcons.first { $0.id == id }
     }
 
-    public func search(query: String, collection: IconCollection? = nil, style: FolderChassisStyle? = nil, onlyFree: Bool = false) -> [IconItem] {
+    public func search(query: String, collection: IconCollection? = nil, style: FolderChassisStyle? = nil) -> [IconItem] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return allIcons.filter { item in
             if let collection, item.collection != collection { return false }
             if let style, item.folderStyle != style { return false }
-            if onlyFree && item.isPro { return false }
             if q.isEmpty { return true }
             if item.title.lowercased().contains(q) { return true }
             if item.collection.rawValue.lowercased().contains(q) { return true }
@@ -135,7 +134,7 @@ public final class IconCatalogService: @unchecked Sendable {
             ("cls-bronze", "Classic Bronze", "#B45309", "bronze copper warm", true),
             ("cls-emerald", "Classic Emerald", "#059669", "emerald forest green", true)
         ]
-        for (id, title, hex, tags, isPro) in classicColors {
+        for (id, title, hex, tags, _) in classicColors {
             let isLight = (id == "cls-white" || id == "cls-yellow")
             items.append(IconItem(
                 id: id,
@@ -143,11 +142,11 @@ public final class IconCatalogService: @unchecked Sendable {
                 collection: .classic,
                 folderStyle: .classic,
                 primaryColor: CodableColor(hex: hex),
-                secondaryColor: isLight ? CodableColor(hex: "#CBD5E1") : nil,
+                secondaryColor: id == "cls-white" ? CodableColor(hex: "#E6EAF2") : (isLight ? CodableColor(hex: "#EAB308") : nil),
+                tabColor: id == "cls-white" ? CodableColor(hex: "#F1F4F9") : nil,
                 emblem: .none,
                 emblemColor: isLight ? .richBlack : .pureWhite,
-                tags: tags.split(separator: " ").map(String.init),
-                isPro: isPro
+                tags: tags.split(separator: " ").map(String.init)
             ))
         }
         // Classic Tonal Emblem Variants (12 more = 32 Classic)
@@ -165,7 +164,7 @@ public final class IconCatalogService: @unchecked Sendable {
             ("cls-shield-indigo", "Indigo Vault", "#312E81", "lucide", "shield", true),
             ("cls-bookmark-purple", "Purple Saved", "#7C3AED", "lucide", "bookmark", true)
         ]
-        for (id, title, hex, coll, asset, isPro) in classicEmblems {
+        for (id, title, hex, coll, asset, _) in classicEmblems {
             items.append(IconItem(
                 id: id,
                 title: title,
@@ -174,8 +173,7 @@ public final class IconCatalogService: @unchecked Sendable {
                 primaryColor: CodableColor(hex: hex),
                 emblem: .svg(collection: coll, asset: asset),
                 emblemColor: CodableColor.pureWhite.withAlpha(0.92),
-                tags: ["classic", title.lowercased(), asset],
-                isPro: isPro
+                tags: ["classic", title.lowercased(), asset]
             ))
         }
 
@@ -216,7 +214,7 @@ public final class IconCatalogService: @unchecked Sendable {
             ("aes-mint-folder", "Mint Curated", "#6EE7B7", "#064E3B", .svg(collection: "phosphor", asset: "folder-star-duotone"), true),
             ("aes-amber-cream", "Honey Amber", "#FDE68A", "#B45309", .svg(collection: "phosphor", asset: "lightning-duotone"), true)
         ]
-        for (id, title, bgHex, fgHex, emblem, isPro) in aestheticBase {
+        for (id, title, bgHex, fgHex, emblem, _) in aestheticBase {
             let base = CodableColor(hex: bgHex)
             items.append(IconItem(
                 id: id,
@@ -228,8 +226,7 @@ public final class IconCatalogService: @unchecked Sendable {
                 tabColor: base.darkened(by: 0.06),
                 emblem: emblem,
                 emblemColor: CodableColor(hex: fgHex),
-                tags: ["aesthetic", "pastel", title.lowercased()],
-                isPro: isPro
+                tags: ["aesthetic", "pastel", title.lowercased()]
             ))
         }
 
@@ -270,7 +267,7 @@ public final class IconCatalogService: @unchecked Sendable {
             ("3d-flame-gloss", "Glossy Hot", .glossy, "#DC2626", .svg(collection: "lucide", asset: "flame"), nil, true),
             ("3d-sparkles-gloss", "Glossy Magic", .glossy, "#6D28D9", .svg(collection: "lucide", asset: "sparkles"), nil, true)
         ]
-        for (id, title, style, hex, emblem, badge, isPro) in threeDSpecs {
+        for (id, title, style, hex, emblem, badge, _) in threeDSpecs {
             items.append(IconItem(
                 id: id,
                 title: title,
@@ -281,8 +278,7 @@ public final class IconCatalogService: @unchecked Sendable {
                 emblemColor: id == "3d-crown" ? .warmAmber : .pureWhite,
                 accentBadge: badge,
                 badgeColor: .warmAmber,
-                tags: ["3d", "glossy", "realistic", title.lowercased()],
-                isPro: isPro
+                tags: ["3d", "glossy", "realistic", title.lowercased()]
             ))
         }
 
@@ -323,7 +319,7 @@ public final class IconCatalogService: @unchecked Sendable {
             ("min-02", "Index 02", .minimal, "#FFFFFF", "#3B28CC", .monogram("02"), true),
             ("min-03", "Index 03", .minimal, "#FFFFFF", "#D97706", .monogram("03"), true)
         ]
-        for (id, title, style, bgHex, fgHex, emblem, isPro) in minimalSpecs {
+        for (id, title, style, bgHex, fgHex, emblem, _) in minimalSpecs {
             items.append(IconItem(
                 id: id,
                 title: title,
@@ -334,8 +330,7 @@ public final class IconCatalogService: @unchecked Sendable {
                 tabColor: CodableColor(hex: bgHex).darkened(by: 0.08),
                 emblem: emblem,
                 emblemColor: CodableColor(hex: fgHex),
-                tags: ["minimal", "flat", "monochrome", "outline", title.lowercased()],
-                isPro: isPro
+                tags: ["minimal", "flat", "monochrome", "outline", title.lowercased()]
             ))
         }
 
@@ -380,7 +375,7 @@ public final class IconCatalogService: @unchecked Sendable {
             ("dev-sql", "SQL Migrations", .classic, "#0F766E", .monogram("SQL"), nil, true),
             ("dev-docs", "API Docs", .minimal, "#FFFFFF", .svg(collection: "tabler", asset: "code"), nil, true)
         ]
-        for (id, title, style, hex, emblem, badge, isPro) in devSpecs {
+        for (id, title, style, hex, emblem, badge, _) in devSpecs {
             let isWhite = (hex == "#FFFFFF")
             let isYellow = (hex == "#F59E0B")
             items.append(IconItem(
@@ -394,8 +389,7 @@ public final class IconCatalogService: @unchecked Sendable {
                 emblemColor: isWhite ? .deepIndigo : (isYellow ? .richBlack : .pureWhite),
                 accentBadge: badge,
                 badgeColor: .warmAmber,
-                tags: ["developer", "dev", "coding", "programming", title.lowercased()],
-                isPro: isPro
+                tags: ["developer", "dev", "coding", "programming", title.lowercased()]
             ))
         }
 
@@ -438,7 +432,7 @@ public final class IconCatalogService: @unchecked Sendable {
             ("pro-bank-hq", "Corporate Bank", .classic, "#0F172A", .svg(collection: "tabler", asset: "building-bank"), true),
             ("pro-exec", "Executive Briefs", .glossy, "#181822", .svg(collection: "phosphor", asset: "briefcase-duotone"), true)
         ]
-        for (id, title, style, hex, emblem, isPro) in proSpecs {
+        for (id, title, style, hex, emblem, _) in proSpecs {
             let isWhite = (hex == "#FFFFFF")
             items.append(IconItem(
                 id: id,
@@ -449,8 +443,7 @@ public final class IconCatalogService: @unchecked Sendable {
                 secondaryColor: isWhite ? .richBlack : nil,
                 emblem: emblem,
                 emblemColor: isWhite ? .richBlack : .pureWhite,
-                tags: ["professional", "work", "office", "business", title.lowercased()],
-                isPro: isPro
+                tags: ["professional", "work", "office", "business", title.lowercased()]
             ))
         }
 
@@ -491,7 +484,7 @@ public final class IconCatalogService: @unchecked Sendable {
             ("per-inbox", "To Sort", .minimal, "#FFFFFF", .svg(collection: "lucide", asset: "inbox"), true),
             ("per-house-alt", "Real Estate", .classic, "#0F766E", .svg(collection: "tabler", asset: "home-2"), true)
         ]
-        for (id, title, style, hex, emblem, isPro) in personalSpecs {
+        for (id, title, style, hex, emblem, _) in personalSpecs {
             let isWhite = (hex == "#FFFFFF")
             items.append(IconItem(
                 id: id,
@@ -502,8 +495,7 @@ public final class IconCatalogService: @unchecked Sendable {
                 secondaryColor: isWhite ? .deepIndigo : nil,
                 emblem: emblem,
                 emblemColor: isWhite ? .deepIndigo : .pureWhite,
-                tags: ["personal", "life", "media", title.lowercased()],
-                isPro: isPro
+                tags: ["personal", "life", "media", title.lowercased()]
             ))
         }
 
@@ -542,7 +534,7 @@ public final class IconCatalogService: @unchecked Sendable {
             ("edu-mba", "MBA Program", .classic, "#0F172A", .monogram("MBA"), true),
             ("edu-lab-notes", "Lab Reports", .classic, "#0F766E", .svg(collection: "lucide", asset: "clipboard-list"), true)
         ]
-        for (id, title, style, hex, emblem, isPro) in eduSpecs {
+        for (id, title, style, hex, emblem, _) in eduSpecs {
             let isWhite = (hex == "#FFFFFF")
             items.append(IconItem(
                 id: id,
@@ -553,8 +545,7 @@ public final class IconCatalogService: @unchecked Sendable {
                 secondaryColor: isWhite ? .deepIndigo : nil,
                 emblem: emblem,
                 emblemColor: isWhite ? .deepIndigo : .pureWhite,
-                tags: ["education", "study", "school", "university", "learning", title.lowercased()],
-                isPro: isPro
+                tags: ["education", "study", "school", "university", "learning", title.lowercased()]
             ))
         }
 
@@ -595,7 +586,7 @@ public final class IconCatalogService: @unchecked Sendable {
             ("cre-studio-amber", "Creative Amber", .glossy, "#D97706", .svg(collection: "lucide", asset: "star"), true),
             ("cre-gems", "Premium Assets", .threeD, "#3B28CC", .svg(collection: "tabler", asset: "diamond"), true)
         ]
-        for (id, title, style, hex, emblem, isPro) in creativeSpecs {
+        for (id, title, style, hex, emblem, _) in creativeSpecs {
             let isWhite = (hex == "#FFFFFF")
             let isAmber = (hex == "#F59E0B" && id == "cre-svg")
             items.append(IconItem(
@@ -607,8 +598,7 @@ public final class IconCatalogService: @unchecked Sendable {
                 secondaryColor: isWhite ? .richBlack : nil,
                 emblem: emblem,
                 emblemColor: isWhite ? .richBlack : (isAmber ? .richBlack : .pureWhite),
-                tags: ["creative", "design", "art", "studio", "figma", "ui", title.lowercased()],
-                isPro: isPro
+                tags: ["creative", "design", "art", "studio", "figma", "ui", title.lowercased()]
             ))
         }
 
@@ -647,7 +637,7 @@ public final class IconCatalogService: @unchecked Sendable {
             ("gam-roms", "Classic ROMs", .flat, "#111118", .monogram("ROM"), nil, true),
             ("gam-builds", "Game Dev Builds", .threeD, "#3B28CC", .svg(collection: "lucide", asset: "code"), nil, true)
         ]
-        for (id, title, style, hex, emblem, badge, isPro) in gamingSpecs {
+        for (id, title, style, hex, emblem, badge, _) in gamingSpecs {
             items.append(IconItem(
                 id: id,
                 title: title,
@@ -658,8 +648,7 @@ public final class IconCatalogService: @unchecked Sendable {
                 emblemColor: (id == "gam-champions" || id == "gam-crown-duo") ? .warmAmber : .pureWhite,
                 accentBadge: badge,
                 badgeColor: .warmAmber,
-                tags: ["gaming", "games", "steam", "entertainment", "arcade", title.lowercased()],
-                isPro: isPro
+                tags: ["gaming", "games", "steam", "entertainment", "arcade", title.lowercased()]
             ))
         }
 

@@ -5,8 +5,6 @@ public struct SettingsView: View {
     @Environment(\.colorScheme) private var scheme
     @Bindable var appState: AppState
 
-    @State private var licenseKeyInput: String = ""
-    @State private var licenseFeedback: String? = nil
     @State private var cacheBytes: Int64 = 0
 
     public init(appState: AppState) {
@@ -20,7 +18,7 @@ public struct SettingsView: View {
                     Text("Settings")
                         .font(.system(size: 20, weight: .bold, design: .rounded))
                         .foregroundStyle(StudioTheme.inkPrimary(scheme))
-                    Text("Configure appearance, emoji providers, backup behavior, licensing, updates, and open-source notices.")
+                    Text("Configure appearance, emoji providers, backup behavior, updates, and open-source notices.")
                         .font(.system(size: 12.5))
                         .foregroundStyle(StudioTheme.inkSecondary(scheme))
                 }
@@ -32,22 +30,43 @@ public struct SettingsView: View {
                             .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(StudioTheme.inkPrimary(scheme))
 
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Theme")
-                                    .font(.system(size: 13, weight: .medium))
-                                Text("Pure Apple White with Deep Indigo, Rich Black, and Warm Amber accents (or Obsidian Dark).")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(StudioTheme.inkSecondary(scheme))
-                            }
-                            Spacer()
-                            Picker("", selection: $appState.appearance) {
-                                ForEach(AppAppearancePreference.allCases) { mode in
-                                    Text(mode.rawValue).tag(mode)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 14) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Theme")
+                                        .font(.system(size: 13, weight: .medium))
+                                    Text("Pure Apple White with Deep Indigo, Rich Black, and Warm Amber accents (or Obsidian Dark).")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(StudioTheme.inkSecondary(scheme))
                                 }
+                                Spacer(minLength: 12)
+                                Picker("", selection: $appState.appearance) {
+                                    ForEach(AppAppearancePreference.allCases) { mode in
+                                        Text(mode.rawValue).tag(mode)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.segmented)
+                                .fixedSize()
                             }
-                            .pickerStyle(.segmented)
-                            .frame(width: 280)
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Theme")
+                                        .font(.system(size: 13, weight: .medium))
+                                    Text("Pure Apple White with Deep Indigo, Rich Black, and Warm Amber accents (or Obsidian Dark).")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(StudioTheme.inkSecondary(scheme))
+                                }
+                                Picker("", selection: $appState.appearance) {
+                                    ForEach(AppAppearancePreference.allCases) { mode in
+                                        Text(mode.rawValue).tag(mode)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.segmented)
+                                .fixedSize()
+                            }
                         }
 
                         Divider()
@@ -129,73 +148,26 @@ public struct SettingsView: View {
                     }
                 }
 
-                // 3. Licensing (Freemium — 100% Offline Capable)
+                // 3. Software Updates (Sparkle) & Open Source Licenses
                 StudioCard(padding: 18, elevated: true) {
                     VStack(alignment: .leading, spacing: 14) {
-                        HStack {
+                        HStack(spacing: 12) {
+                            AppBrandIconView(size: 44)
                             VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 8) {
-                                    Text("Folder Studio License")
-                                        .font(.system(size: 14, weight: .bold))
-                                        .foregroundStyle(StudioTheme.inkPrimary(scheme))
-                                    if appState.licenseManager.isPro {
-                                        AmberProBadge(text: "PRO ACTIVE")
-                                    } else {
-                                        Text("FREE TIER")
-                                            .font(.system(size: 10, weight: .bold))
-                                            .foregroundStyle(StudioTheme.deepIndigo)
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 2)
-                                            .background(Capsule().fill(StudioTheme.indigoWash(scheme)))
-                                    }
-                                }
-                                Text("Core features work completely offline with no account required.")
+                                Text("Folder Studio")
+                                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                                    .foregroundStyle(StudioTheme.inkPrimary(scheme))
+                                Text("Version 1.0.0 · Full Access Included · Native macOS Utility")
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(StudioTheme.inkSecondary(scheme))
                             }
                             Spacer()
-                            if appState.licenseManager.isPro {
-                                Button("Switch to Free Tier") {
-                                    appState.licenseManager.revertToFreeTier()
-                                    licenseFeedback = "Switched back to Free tier."
-                                }
-                                .buttonStyle(SubtleOutlineButtonStyle(compact: true))
-                            } else {
-                                Button("Unlock Pro Preview (Offline)") {
-                                    appState.licenseManager.enableLocalProPreview()
-                                    licenseFeedback = "Pro features unlocked locally for evaluation."
-                                }
-                                .buttonStyle(PrimaryIndigoButtonStyle(compact: true))
-                            }
                         }
 
-                        HStack(spacing: 8) {
-                            TextField("Enter license key (FSPRO-XXXX-XXXX-XXXX)", text: $licenseKeyInput)
-                                .textFieldStyle(.roundedBorder)
-                            Button("Activate Key") {
-                                if appState.licenseManager.activateOfflineLicenseKey(licenseKeyInput) {
-                                    licenseFeedback = "Pro license activated successfully."
-                                    licenseKeyInput = ""
-                                } else {
-                                    licenseFeedback = "Invalid format. Expected FSPRO-XXXX-XXXX-XXXX."
-                                }
-                            }
-                            .buttonStyle(BlackPillButtonStyle(compact: true))
-                        }
+                        Divider()
 
-                        if let feedback = licenseFeedback {
-                            Text(feedback)
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(appState.licenseManager.isPro ? StudioTheme.liveGreen : StudioTheme.amberDeep)
-                        }
-                    }
-                }
-
-                // 4. Software Updates (Sparkle) & Open Source Licenses
-                StudioCard(padding: 18, elevated: true) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("Updates & About")
-                            .font(.system(size: 14, weight: .bold))
+                        Text("Updates & Open Source")
+                            .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(StudioTheme.inkPrimary(scheme))
 
                         HStack {
@@ -273,7 +245,8 @@ public struct OpenSourceLicensesSheet: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
+            HStack(spacing: 12) {
+                AppBrandIconView(size: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("About Folder Studio — Open Source Licenses")
                         .font(.system(size: 17, weight: .bold, design: .rounded))
@@ -316,87 +289,5 @@ public struct OpenSourceLicensesSheet: View {
         }
         .padding(22)
         .frame(width: 680, height: 520)
-    }
-}
-
-public struct ProUpgradeSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var scheme
-    @Bindable var appState: AppState
-    @State private var keyInput: String = ""
-    @State private var errorMsg: String? = nil
-
-    public init(appState: AppState) {
-        self.appState = appState
-    }
-
-    public var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                AmberProBadge(text: "FOLDER STUDIO PRO")
-                Spacer()
-                Button("Close") { dismiss() }
-                    .buttonStyle(SubtleOutlineButtonStyle(compact: true))
-            }
-
-            Text("Unlock the Full Folder Studio Suite")
-                .font(.system(size: 20, weight: .bold, design: .rounded))
-                .foregroundStyle(StudioTheme.inkPrimary(scheme))
-
-            if let feature = appState.proPromptFeature {
-                Text("You selected a Pro feature: \(feature.rawValue).")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(StudioTheme.deepIndigo)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(ProFeature.allCases) { f in
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(StudioTheme.deepIndigo)
-                        Text(f.rawValue)
-                            .font(.system(size: 13))
-                    }
-                }
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12).fill(StudioTheme.card(scheme)))
-
-            HStack(spacing: 8) {
-                TextField("Offline License Key (FSPRO-XXXX-XXXX-XXXX)", text: $keyInput)
-                    .textFieldStyle(.roundedBorder)
-                Button("Activate") {
-                    if appState.licenseManager.activateOfflineLicenseKey(keyInput) {
-                        appState.showBanner(.success, title: "Folder Studio Pro Activated")
-                        dismiss()
-                    } else {
-                        errorMsg = "Please enter a key formatted as FSPRO-XXXX-XXXX-XXXX."
-                    }
-                }
-                .buttonStyle(BlackPillButtonStyle(compact: true))
-            }
-
-            if let errorMsg {
-                Text(errorMsg)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(StudioTheme.dangerRed)
-            }
-
-            HStack {
-                Text("No account or internet required.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(StudioTheme.inkTertiary(scheme))
-                Spacer()
-                Button("Enable Local Pro Preview") {
-                    appState.licenseManager.enableLocalProPreview()
-                    appState.showBanner(.success, title: "Pro Preview Unlocked Locally")
-                    dismiss()
-                }
-                .buttonStyle(PrimaryIndigoButtonStyle())
-            }
-        }
-        .padding(24)
-        .frame(width: 500)
     }
 }

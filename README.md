@@ -3,7 +3,7 @@
 **Folder Studio** is a native macOS utility built with **Swift 6**, **SwiftUI**, **AppKit**, **Core Graphics**, **Core Image**, **Vision**, and **SwiftData**. It makes customizing macOS folder icons effortless using your own photos, native Apple or open-source Twemoji emojis, a built-in library of 320+ crafted folder icon compositions, bundled open-source SVG emblems, text, badges, and a full multi-layer visual icon creator.
 
 - **100% Native macOS** — Zero Electron, Tauri, or web shells.
-- **100% Offline-First** — No account or internet connection required for core features. All 296 open-source SVG assets and license files are bundled locally.
+- **100% Offline & Full Access Included** — Direct download with every feature unlocked immediately on install. No account, no license key entry, and no internet connection required. All 296 open-source SVG assets and license files are bundled locally.
 - **Signature Design Language** — Pure Apple White primary canvas with Deep Indigo Purple, Rich Black, and Warm Amber accents (plus optional Obsidian Dark mode and System appearance).
 
 ---
@@ -57,7 +57,6 @@ FolderStudio/
 │   ├── PermissionManager.swift     # Folder validation, SIP guards, NSOpenPanel wrappers
 │   ├── IconCatalogService.swift    # 320+ built-in folder compositions & auto-mapping rules
 │   ├── EmojiCatalogService.swift   # 260+ emojis across 15 categories
-│   ├── LicenseManager.swift        # Offline-first modular Free / Pro licensing
 │   └── AppUpdaterService.swift     # Sparkle 2 automatic updates wrapper
 ├── DesignSystem/
 │   └── Theme.swift                 # Pure Apple White, Deep Indigo, Black & Amber tokens + UI components
@@ -71,7 +70,7 @@ FolderStudio/
 │   ├── FolderManager/              # FolderManagerView (My Folders)
 │   ├── BulkEditor/                 # BulkEditorView (bulk queue, auto-suggest, presets, review)
 │   ├── BackupRestore/              # BackupRestoreView (snapshots, restore all, export/import)
-│   └── Settings/                   # SettingsView, OpenSourceLicensesSheet, ProUpgradeSheet
+│   └── Settings/                   # SettingsView, OpenSourceLicensesSheet
 ├── Models/                         # CodableColor, IconLayer/IconDocument, IconItem, EmojiItem, SwiftData models
 ├── Persistence/
 │   ├── Database.swift              # SwiftData ModelContainer & App Support paths

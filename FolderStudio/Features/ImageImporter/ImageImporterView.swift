@@ -8,6 +8,7 @@ public struct ImageImporterView: View {
 
     @State private var selectedRecord: UploadedImageRecord? = nil
     @State private var isDropTargeted: Bool = false
+    @State private var dragStartCropOffset: CGSize? = nil
 
     // Non-destructive edit state (never mutates original image file)
     @State private var designName: String = "My Photo Folder"
@@ -17,7 +18,7 @@ public struct ImageImporterView: View {
     @State private var backdropColor: CodableColor = .pureWhite
 
     @State private var removeBackground: Bool = false
-    @State private var maskShape: ImageMaskShape = .roundedSquare
+    @State private var maskShape: ImageMaskShape = .fullFolder
     @State private var cornerRadius: Double = 36
     @State private var cropZoom: Double = 1.0
     @State private var cropOffsetX: Double = 0
@@ -27,11 +28,15 @@ public struct ImageImporterView: View {
     @State private var contrast: Double = 1.0
     @State private var saturation: Double = 1.0
 
-    @State private var borderEnabled: Bool = true
+    @State private var folderDepthIntensity: Double = 0.55
+    @State private var showTabCrease: Bool = true
+    @State private var colorTintOpacity: Double = 0.0
+
+    @State private var borderEnabled: Bool = false
     @State private var borderWidth: Double = 5
     @State private var borderColor: CodableColor = .pureWhite
     @State private var shadowEnabled: Bool = true
-    @State private var shadowRadius: Double = 14
+    @State private var shadowRadius: Double = 18
 
     @State private var overlayText: String = ""
     @State private var overlayTextColor: CodableColor = .pureWhite
@@ -43,6 +48,14 @@ public struct ImageImporterView: View {
 
     private var activeRecord: UploadedImageRecord? {
         selectedRecord ?? appState.uploadedImages.first
+    }
+
+    private var isFolderCoverMode: Bool {
+        maskShape == .fullFolder || maskShape == .folderFitted
+    }
+
+    private var activeFinishStyle: FolderChassisStyle {
+        folderStyle == .none ? .threeD : folderStyle
     }
 
     private func buildDocument(for record: UploadedImageRecord) -> IconDocument {
@@ -57,11 +70,13 @@ public struct ImageImporterView: View {
             )
         ))
 
-        if folderStyle != .none {
+        // In Full Folder mode the image layer itself renders the complete macOS folder silhouette (tab + body),
+        // avoiding any edge color bleed or duplicate shadows. In Front Pocket and inset modes, render Folder Base behind it.
+        if maskShape != .fullFolder && folderStyle != .none {
             layers.append(IconLayer(
                 name: "Folder Base",
                 kind: .folder,
-                dropShadow: ShadowEffect(enabled: shadowEnabled, color: .richBlack, radius: 18, offsetX: 0, offsetY: 10, opacity: 0.24),
+                dropShadow: ShadowEffect(enabled: shadowEnabled, color: .richBlack, radius: shadowRadius, offsetX: 0, offsetY: 10, opacity: 0.24),
                 folderStyle: folderStyle,
                 folderPrimaryColor: folderColor,
                 folderSecondaryColor: folderColor.darkened(by: 0.18),
@@ -69,14 +84,24 @@ public struct ImageImporterView: View {
             ))
         }
 
+        let imageCastsOuterShadow = shadowEnabled && (maskShape != .folderFitted || folderStyle == .none)
+        let imageVerticalOffset: Double = (isFolderCoverMode || folderStyle == .none) ? 0 : 12
+
         layers.append(IconLayer(
             name: record.originalFilename,
             kind: .image,
             offsetX: 0,
-            offsetY: folderStyle == .none ? 0 : 12,
+            offsetY: imageVerticalOffset,
             scale: 1.0,
             rotation: rotation,
-            dropShadow: ShadowEffect(enabled: shadowEnabled, color: .richBlack, radius: shadowRadius, offsetX: 0, offsetY: 6, opacity: 0.24),
+            dropShadow: ShadowEffect(
+                enabled: imageCastsOuterShadow,
+                color: .richBlack,
+                radius: shadowRadius,
+                offsetX: 0,
+                offsetY: maskShape == .fullFolder ? 10 : 6,
+                opacity: 0.24
+            ),
             border: BorderEffect(enabled: borderEnabled, color: borderColor, width: borderWidth),
             imageRelativePath: record.relativePath,
             imageOriginalFilename: record.originalFilename,
@@ -88,7 +113,12 @@ public struct ImageImporterView: View {
             contrast: contrast,
             saturation: saturation,
             maskShape: maskShape,
-            maskCornerRadius: cornerRadius
+            maskCornerRadius: cornerRadius,
+            imageFolderDepthIntensity: folderDepthIntensity,
+            imageColorTintOpacity: colorTintOpacity,
+            imageColorTint: folderColor,
+            imageShowTabCrease: showTabCrease,
+            imageFinishStyle: activeFinishStyle
         ))
 
         let trimmedEmoji = overlayEmoji.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -96,9 +126,9 @@ public struct ImageImporterView: View {
             layers.append(IconLayer(
                 name: "Emoji Overlay",
                 kind: .emoji,
-                offsetX: 122,
-                offsetY: 122,
-                scale: 0.44,
+                offsetX: 142,
+                offsetY: -46,
+                scale: 0.42,
                 dropShadow: ShadowEffect(enabled: true, color: .richBlack, radius: 10, offsetX: 0, offsetY: 4, opacity: 0.28),
                 emojiCharacter: trimmedEmoji,
                 emojiProvider: appState.preferredEmojiProvider,
@@ -132,9 +162,11 @@ public struct ImageImporterView: View {
     }
 
     public var body: some View {
-        HSplitView {
-            // Left + Center: Upload Dropzone, Live Canvas, and Uploaded Library Strip
-            VStack(spacing: 0) {
+        GeometryReader { geo in
+            let inspectorW: CGFloat = geo.size.width < 760 ? 258 : 315
+            HStack(spacing: 0) {
+                // Left + Center: Upload Dropzone, Live Canvas, and Uploaded Library Strip
+                VStack(spacing: 0) {
                 // Header
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -166,6 +198,7 @@ public struct ImageImporterView: View {
                 VStack(spacing: 14) {
                     if let record = activeRecord {
                         let doc = buildDocument(for: record)
+                        let stageDim: CGFloat = min(280, max(200, geo.size.height - 260))
                         ZStack {
                             RoundedRectangle(cornerRadius: 18, style: .continuous)
                                 .fill(StudioTheme.card(scheme))
@@ -175,17 +208,25 @@ public struct ImageImporterView: View {
                                 pixelDimension: 512,
                                 showCheckerboard: false
                             )
-                            .frame(width: 280, height: 280)
+                            .frame(width: stageDim, height: stageDim)
                             .gesture(
                                 DragGesture()
                                     .onChanged { value in
-                                        cropOffsetX = max(-160, min(160, value.translation.width))
-                                        cropOffsetY = max(-160, min(160, value.translation.height))
+                                        if dragStartCropOffset == nil {
+                                            dragStartCropOffset = CGSize(width: cropOffsetX, height: cropOffsetY)
+                                        }
+                                        let base = dragStartCropOffset ?? .zero
+                                        let ratio = 512.0 / max(stageDim, 1)
+                                        cropOffsetX = max(-220, min(220, base.width + value.translation.width * ratio))
+                                        cropOffsetY = max(-220, min(220, base.height + value.translation.height * ratio))
+                                    }
+                                    .onEnded { _ in
+                                        dragStartCropOffset = nil
                                     }
                             )
                         }
                         .frame(maxWidth: .infinity)
-                        .frame(minHeight: 300, maxHeight: 360)
+                        .frame(minHeight: 240, maxHeight: 360)
                         .overlay(
                             RoundedRectangle(cornerRadius: 18, style: .continuous)
                                 .stroke(isDropTargeted ? StudioTheme.deepIndigo : StudioTheme.hairline(scheme), lineWidth: isDropTargeted ? 2.5 : 1)
@@ -194,12 +235,16 @@ public struct ImageImporterView: View {
                             HStack(spacing: 8) {
                                 Text(record.originalFilename)
                                     .font(.system(size: 11.5, weight: .semibold))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
                                 Text("\(record.pixelWidth)×\(record.pixelHeight) · \(record.fileExtension.uppercased())")
-                                    .font(.system(size: 11, design: .monospaced))
+                                    .font(.system(size: 10.5, design: .monospaced))
                                     .foregroundStyle(StudioTheme.inkSecondary(scheme))
-                                Text("Drag image to reposition")
-                                    .font(.system(size: 10.5))
+                                    .lineLimit(1)
+                                Text("Drag to pan")
+                                    .font(.system(size: 10.5, weight: .medium))
                                     .foregroundStyle(StudioTheme.deepIndigo)
+                                    .lineLimit(1)
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
@@ -296,14 +341,16 @@ public struct ImageImporterView: View {
                 .padding(18)
                 .frame(maxHeight: .infinity, alignment: .top)
             }
-            .frame(minWidth: 460, maxWidth: .infinity)
-            .background(StudioTheme.canvas(scheme))
-            .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-                handleImageDrop(providers: providers)
-            }
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                .background(StudioTheme.canvas(scheme))
+                .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+                    handleImageDrop(providers: providers)
+                }
 
-            // Right: Full Non-Destructive Adjustment Inspector
-            ScrollView {
+                Divider()
+
+                // Right: Full Non-Destructive Adjustment Inspector
+                ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if let record = activeRecord {
                         let doc = buildDocument(for: record)
@@ -330,7 +377,8 @@ public struct ImageImporterView: View {
                                 Button {
                                     _ = appState.saveDesign(doc)
                                 } label: {
-                                    Label("Save Design", systemImage: "square.and.arrow.down")
+                                    Label("Save", systemImage: "square.and.arrow.down")
+                                        .lineLimit(1)
                                         .frame(maxWidth: .infinity)
                                 }
                                 .buttonStyle(BlackPillButtonStyle(compact: true))
@@ -338,7 +386,8 @@ public struct ImageImporterView: View {
                                 Button {
                                     appState.openDocumentInCreator(doc)
                                 } label: {
-                                    Label("Full Editor", systemImage: "slider.horizontal.3")
+                                    Label("Editor", systemImage: "slider.horizontal.3")
+                                        .lineLimit(1)
                                         .frame(maxWidth: .infinity)
                                 }
                                 .buttonStyle(SubtleOutlineButtonStyle(compact: true))
@@ -347,27 +396,60 @@ public struct ImageImporterView: View {
 
                         Divider()
 
-                        // Background Removal & Masking
+                        // Folder Coverage & Masking
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("Subject & Mask")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(StudioTheme.inkSecondary(scheme))
+                            HStack {
+                                Text("Folder Coverage")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(StudioTheme.inkSecondary(scheme))
+                                Spacer()
+                                Text(maskShape.rawValue)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(StudioTheme.deepIndigo)
+                            }
+
+                            LazyVGrid(
+                                columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)],
+                                spacing: 6
+                            ) {
+                                ForEach(ImageMaskShape.allCases) { mode in
+                                    let isSelected = maskShape == mode
+                                    Button {
+                                        maskShape = mode
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: mode.systemImage)
+                                                .font(.system(size: 11, weight: .semibold))
+                                            Text(mode.shortLabel)
+                                                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                                .lineLimit(1)
+                                            Spacer(minLength: 0)
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 6)
+                                        .foregroundStyle(isSelected ? StudioTheme.deepIndigo : StudioTheme.inkPrimary(scheme))
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .fill(isSelected ? StudioTheme.indigoWash(scheme) : StudioTheme.elevatedCard(scheme))
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .stroke(isSelected ? StudioTheme.deepIndigo : StudioTheme.hairline(scheme), lineWidth: isSelected ? 1.5 : 1)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(mode.coverageDescription)
+                                }
+                            }
+
+                            if maskShape == .roundedSquare {
+                                LabeledSliderRow(title: "Corner Radius", value: $cornerRadius, range: 0...96, unit: "px")
+                            }
 
                             Toggle("Auto-Remove Background", isOn: $removeBackground)
                                 .toggleStyle(.switch)
                                 .tint(StudioTheme.deepIndigo)
                                 .font(.system(size: 12.5, weight: .medium))
-
-                            Picker("Image Mask", selection: $maskShape) {
-                                ForEach(ImageMaskShape.allCases) { m in
-                                    Text(m.rawValue).tag(m)
-                                }
-                            }
-                            .pickerStyle(.menu)
-
-                            if maskShape == .roundedSquare {
-                                LabeledSliderRow(title: "Corner Radius", value: $cornerRadius, range: 0...96, unit: "px")
-                            }
                         }
 
                         Divider()
@@ -387,9 +469,9 @@ public struct ImageImporterView: View {
                                 .buttonStyle(.plain)
                             }
 
-                            LabeledSliderRow(title: "Zoom", value: $cropZoom, range: 0.4...2.5, format: "%.2fx")
-                            LabeledSliderRow(title: "Position X", value: $cropOffsetX, range: -140...140, unit: "px")
-                            LabeledSliderRow(title: "Position Y", value: $cropOffsetY, range: -140...140, unit: "px")
+                            LabeledSliderRow(title: "Zoom", value: $cropZoom, range: 0.5...3.0, format: "%.2fx")
+                            LabeledSliderRow(title: "Position X", value: $cropOffsetX, range: -220...220, unit: "px")
+                            LabeledSliderRow(title: "Position Y", value: $cropOffsetY, range: -220...220, unit: "px")
                             LabeledSliderRow(title: "Rotate", value: $rotation, range: -180...180, unit: "°")
 
                             HStack(spacing: 8) {
@@ -398,6 +480,12 @@ public struct ImageImporterView: View {
                                 Button("+90°") { rotation = normalizeDegrees(rotation + 90) }
                                     .buttonStyle(SubtleOutlineButtonStyle(compact: true))
                                 Spacer()
+                            }
+
+                            if isFolderCoverMode {
+                                Text("Photo rotates & pans inside the upright folder shape.")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(StudioTheme.inkTertiary(scheme))
                             }
                         }
 
@@ -424,22 +512,66 @@ public struct ImageImporterView: View {
 
                         Divider()
 
-                        // Folder Style, Backdrop, Border & Shadow
+                        // Folder Style, Depth Realism, Tint, Backdrop, Border & Shadow
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Folder & Frame")
+                            Text(isFolderCoverMode ? "Folder Finish & Shading" : "Folder & Frame")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(StudioTheme.inkSecondary(scheme))
 
-                            Picker("Folder Style", selection: $folderStyle) {
-                                ForEach(FolderChassisStyle.allCases) { st in
-                                    Text(st.shortLabel).tag(st)
+                            if maskShape == .fullFolder {
+                                Picker("Finish Style", selection: Binding(
+                                    get: { activeFinishStyle },
+                                    set: { folderStyle = $0 }
+                                )) {
+                                    ForEach(FolderChassisStyle.allCases.filter { $0 != .none }) { st in
+                                        Text(st.shortLabel).tag(st)
+                                    }
                                 }
+                                .pickerStyle(.menu)
+                            } else {
+                                Picker("Folder Style", selection: $folderStyle) {
+                                    ForEach(FolderChassisStyle.allCases) { st in
+                                        Text(st.shortLabel).tag(st)
+                                    }
+                                }
+                                .pickerStyle(.menu)
                             }
-                            .pickerStyle(.menu)
 
-                            if folderStyle != .none {
+                            if isFolderCoverMode {
+                                LabeledSliderRow(
+                                    title: "Folder Depth & Lighting",
+                                    value: Binding(
+                                        get: { folderDepthIntensity * 100 },
+                                        set: { folderDepthIntensity = $0 / 100 }
+                                    ),
+                                    range: 0...100,
+                                    unit: "%"
+                                )
+
+                                if maskShape == .fullFolder {
+                                    Toggle("Show Folder Tab Crease", isOn: $showTabCrease)
+                                        .font(.system(size: 12))
+                                }
+
+                                LabeledSliderRow(
+                                    title: "Color Tint Wash",
+                                    value: Binding(
+                                        get: { colorTintOpacity * 100 },
+                                        set: { colorTintOpacity = $0 / 100 }
+                                    ),
+                                    range: 0...80,
+                                    unit: "%"
+                                )
+                            }
+
+                            if maskShape == .fullFolder || folderStyle != .none {
                                 HStack {
-                                    Text("Folder Color").font(.system(size: 12))
+                                    Text(
+                                        maskShape == .fullFolder
+                                            ? "Tint & Base Color"
+                                            : (maskShape == .folderFitted ? "Tab & Tint Color" : "Folder Color")
+                                    )
+                                    .font(.system(size: 12))
                                     Spacer()
                                     ColorPicker("", selection: Binding(
                                         get: { folderColor.swiftUIColor },
@@ -462,7 +594,7 @@ public struct ImageImporterView: View {
                                 }
                             }
 
-                            Toggle("Image Border", isOn: $borderEnabled)
+                            Toggle(maskShape == .fullFolder ? "Folder Outline Border" : "Image Border", isOn: $borderEnabled)
                                 .font(.system(size: 12))
                             if borderEnabled {
                                 HStack {
@@ -511,10 +643,13 @@ public struct ImageImporterView: View {
                             .foregroundStyle(StudioTheme.inkSecondary(scheme))
                     }
                 }
-                .padding(18)
+                    .padding(16)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(width: inspectorW)
+                .frame(maxHeight: .infinity)
+                .background(StudioTheme.sidebar(scheme))
             }
-            .frame(minWidth: 310, idealWidth: 340, maxWidth: 380)
-            .background(StudioTheme.sidebar(scheme))
         }
     }
 
@@ -623,13 +758,22 @@ public struct LabeledSliderRow: View {
     let range: ClosedRange<Double>
     let unit: String
     let format: String?
+    let onBeginEdit: (() -> Void)?
 
-    public init(title: String, value: Binding<Double>, range: ClosedRange<Double>, unit: String = "", format: String? = nil) {
+    public init(
+        title: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        unit: String = "",
+        format: String? = nil,
+        onBeginEdit: (() -> Void)? = nil
+    ) {
         self.title = title
         self._value = value
         self.range = range
         self.unit = unit
         self.format = format
+        self.onBeginEdit = onBeginEdit
     }
 
     public var body: some View {
@@ -643,8 +787,10 @@ public struct LabeledSliderRow: View {
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(StudioTheme.inkTertiary(scheme))
             }
-            Slider(value: $value, in: range)
-                .tint(StudioTheme.deepIndigo)
+            Slider(value: $value, in: range) { editing in
+                if editing { onBeginEdit?() }
+            }
+            .tint(StudioTheme.deepIndigo)
         }
     }
 

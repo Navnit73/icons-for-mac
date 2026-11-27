@@ -54,7 +54,8 @@ public final class BookmarkStorage: @unchecked Sendable {
         defaults.set(map, forKey: key)
     }
 
-    /// Resolves bookmark data back into a URL, refreshing stale bookmarks automatically.
+    /// Resolves bookmark data back into a URL, refreshing stale bookmarks automatically
+    /// and rejecting folders that were moved into macOS Trash.
     public func resolveBookmark(_ data: Data) -> (url: URL, isSecurityScoped: Bool)? {
         var isStale = false
         if let url = try? URL(
@@ -63,9 +64,8 @@ public final class BookmarkStorage: @unchecked Sendable {
             relativeTo: nil,
             bookmarkDataIsStale: &isStale
         ) {
-            if isStale, let refreshed = createBookmark(for: url) {
-                save(refreshed, forPath: url.path)
-            }
+            if isInTrash(url) { return nil }
+            if isStale { _ = createBookmark(for: url) }
             return (url, true)
         }
         if let url = try? URL(
@@ -74,12 +74,16 @@ public final class BookmarkStorage: @unchecked Sendable {
             relativeTo: nil,
             bookmarkDataIsStale: &isStale
         ) {
-            if isStale, let refreshed = createBookmark(for: url) {
-                save(refreshed, forPath: url.path)
-            }
+            if isInTrash(url) { return nil }
+            if isStale { _ = createBookmark(for: url) }
             return (url, false)
         }
         return nil
+    }
+
+    private func isInTrash(_ url: URL) -> Bool {
+        let p = url.standardizedFileURL.path
+        return p.contains("/.Trash/") || p.contains("/.Trashes/")
     }
 
     /// Executes a closure while holding security-scoped access to the target folder when applicable.

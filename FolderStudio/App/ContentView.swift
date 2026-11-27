@@ -23,30 +23,17 @@ public struct ContentView: View {
             VStack(spacing: 0) {
                 // Brand Mark Header
                 HStack(spacing: 10) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(StudioTheme.deepIndigo)
-                            .frame(width: 30, height: 30)
-                        Image(systemName: "folder.fill")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(.white)
-                        Circle()
-                            .fill(StudioTheme.warmAmber)
-                            .frame(width: 7, height: 7)
-                            .offset(x: 9, y: -8)
-                    }
+                    AppBrandIconView(size: 34)
                     VStack(alignment: .leading, spacing: 0) {
-                        HStack(spacing: 5) {
-                            Text("Folder Studio")
-                                .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                                .foregroundStyle(StudioTheme.inkPrimary(scheme))
-                            if appState.licenseManager.isPro {
-                                AmberProBadge(text: "PRO")
-                            }
-                        }
+                        Text("Folder Studio")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(StudioTheme.inkPrimary(scheme))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                         Text("macOS Icon Suite")
                             .font(.system(size: 10.5))
                             .foregroundStyle(StudioTheme.inkTertiary(scheme))
+                            .lineLimit(1)
                     }
                     Spacer()
                 }
@@ -109,7 +96,7 @@ public struct ContentView: View {
 
                 Divider()
 
-                // Compact Footer Pro / Status Strip
+                // Compact Footer Status Strip
                 HStack(spacing: 8) {
                     Circle()
                         .fill(StudioTheme.liveGreen)
@@ -118,31 +105,27 @@ public struct ContentView: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(StudioTheme.inkSecondary(scheme))
                     Spacer()
-                    if !appState.licenseManager.isPro {
-                        Button("Upgrade") {
-                            appState.proPromptFeature = nil
-                            appState.isProUpgradeSheetPresented = true
-                        }
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(StudioTheme.amberDeep)
-                        .buttonStyle(.plain)
-                    }
+                    Text("v1.0")
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(StudioTheme.inkTertiary(scheme))
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
             }
+            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
             .background(StudioTheme.sidebar(scheme))
-            .navigationSplitViewColumnWidth(min: 205, ideal: 222, max: 255)
+            .navigationSplitViewColumnWidth(min: 185, ideal: 210, max: 245)
         } detail: {
-            ZStack(alignment: .top) {
+            ZStack(alignment: .bottom) {
                 detailDestination(for: appState.selectedSection)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
 
                 if let banner = appState.banner {
                     StatusBannerOverlay(banner: banner, appState: appState)
-                        .padding(.top, 12)
+                        .padding(.bottom, 16)
                         .padding(.horizontal, 20)
-                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .animation(.easeOut(duration: 0.18), value: appState.banner?.id)
@@ -150,9 +133,6 @@ public struct ContentView: View {
         .preferredColorScheme(appState.appearance.colorScheme)
         .sheet(isPresented: $appState.isOpenSourceLicensesPresented) {
             OpenSourceLicensesSheet(svgService: appState.svgService)
-        }
-        .sheet(isPresented: $appState.isProUpgradeSheetPresented) {
-            ProUpgradeSheet(appState: appState)
         }
         .sheet(isPresented: $appState.isCommandPalettePresented) {
             CommandPaletteSheet(appState: appState)
@@ -371,8 +351,8 @@ private struct CommandPaletteSheet: View {
                             .foregroundStyle(StudioTheme.inkTertiary(scheme))
                         ForEach(matchingIcons) { ic in
                             Button {
-                                let img = appState.imageService.renderLibraryIcon(ic, pixelDimension: 512)
                                 dismiss()
+                                let img = appState.imageService.renderLibraryIcon(ic, pixelDimension: 512)
                                 appState.pickAndApplyIcon(image: img, title: ic.title, source: .library, referenceID: ic.id)
                             } label: {
                                 HStack {
@@ -395,6 +375,7 @@ private struct CommandPaletteSheet: View {
                             .foregroundStyle(StudioTheme.inkTertiary(scheme))
                         ForEach(matchingEmojis) { em in
                             Button {
+                                appState.selectedStudioEmoji = em.character
                                 appState.recordEmojiUsed(em.character)
                                 appState.selectedSection = .emojiStudio
                                 dismiss()

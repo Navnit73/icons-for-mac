@@ -1,5 +1,8 @@
 import AppKit
+import CoreGraphics
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 public struct FolderIconSnapshot: Sendable {
     public let folderURL: URL
@@ -19,6 +22,7 @@ public struct FolderUndoAction: Identifiable, Sendable {
     public let id: UUID
     public let folderURL: URL
     public let folderName: String
+    public let bookmarkData: Data?
     public let previousHadCustomIcon: Bool
     public let previousIconPNG: Data?
     public let appliedTitle: String
@@ -28,6 +32,7 @@ public struct FolderUndoAction: Identifiable, Sendable {
         id: UUID = UUID(),
         folderURL: URL,
         folderName: String,
+        bookmarkData: Data? = nil,
         previousHadCustomIcon: Bool,
         previousIconPNG: Data?,
         appliedTitle: String,
@@ -36,6 +41,7 @@ public struct FolderUndoAction: Identifiable, Sendable {
         self.id = id
         self.folderURL = folderURL
         self.folderName = folderName
+        self.bookmarkData = bookmarkData
         self.previousHadCustomIcon = previousHadCustomIcon
         self.previousIconPNG = previousIconPNG
         self.appliedTitle = appliedTitle
@@ -121,6 +127,7 @@ public final class FolderIconService: @unchecked Sendable {
             let undo = FolderUndoAction(
                 folderURL: accessibleURL,
                 folderName: accessibleURL.lastPathComponent,
+                bookmarkData: bookmarkData,
                 previousHadCustomIcon: snapshot.hadCustomIcon,
                 previousIconPNG: snapshot.originalIconPNG,
                 appliedTitle: title
@@ -189,55 +196,65 @@ public final class FolderIconService: @unchecked Sendable {
         try restoreFromBackup(
             folderURL: last.folderURL,
             hadCustomIcon: last.previousHadCustomIcon,
-            originalIconPNG: last.previousIconPNG
+            originalIconPNG: last.previousIconPNG,
+            bookmarkData: last.bookmarkData
         )
         return last
     }
 
-    /// Creates a crisp multi-resolution NSImage (512, 256, 128, 64, 32) so Finder renders sharply at every scale.
+    /// Creates a crisp multi-resolution NSImage (1024 Retina, 512, 256, 128, 64, 32) so Finder renders sharply at every scale.
     public static func makeMultiResolutionIcon(from source: NSImage) -> NSImage {
         let output = NSImage(size: NSSize(width: 512, height: 512))
-        let sizes = [512, 256, 128, 64, 32]
-        for dim in sizes {
-            if let rep = rasterizeBitmapRep(source: source, pixels: dim) {
+        let specs: [(pixels: Int, points: CGFloat)] = [
+            (1024, 512),
+            (512, 512),
+            (256, 256),
+            (128, 128),
+            (64, 64),
+            (32, 32)
+        ]
+        for spec in specs {
+            if let cg = renderThreadSafeCGImage(from: source, pixels: spec.pixels) {
+                let rep = NSBitmapImageRep(cgImage: cg)
+                rep.size = NSSize(width: spec.points, height: spec.points)
                 output.addRepresentation(rep)
             }
         }
         return output.representations.isEmpty ? source : output
     }
 
+    /// Thread-safe pure Core Graphics PNG encoder (safe to call from background rendering tasks).
     public static func encodeHighResPNG(from image: NSImage, dimension: Int = 512) -> Data? {
-        guard let rep = rasterizeBitmapRep(source: image, pixels: dimension) else { return nil }
-        return rep.representation(using: .png, properties: [:])
+        guard let cg = renderThreadSafeCGImage(from: image, pixels: dimension) else { return nil }
+        let outData = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(outData as CFMutableData, UTType.png.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(dest, cg, nil)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return outData as Data
     }
 
-    private static func rasterizeBitmapRep(source: NSImage, pixels: Int) -> NSBitmapImageRep? {
-        guard let rep = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: pixels,
-            pixelsHigh: pixels,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
+    private static func renderThreadSafeCGImage(from source: NSImage, pixels: Int) -> CGImage? {
+        guard pixels > 0 else { return nil }
+        var proposedRect = NSRect(x: 0, y: 0, width: pixels, height: pixels)
+        guard let srcCG = source.cgImage(forProposedRect: &proposedRect, context: nil, hints: nil) else {
+            return nil
+        }
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: pixels,
+            height: pixels,
+            bitsPerComponent: 8,
             bytesPerRow: 0,
-            bitsPerPixel: 0
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
-        rep.size = NSSize(width: pixels, height: pixels)
-
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-
-        guard let nsCtx = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
-        NSGraphicsContext.current = nsCtx
-        nsCtx.imageInterpolation = .high
-        source.draw(
-            in: NSRect(x: 0, y: 0, width: pixels, height: pixels),
-            from: .zero,
-            operation: .copy,
-            fraction: 1.0
-        )
-        return rep
+        ctx.interpolationQuality = .high
+        ctx.setAllowsAntialiasing(true)
+        ctx.setShouldAntialias(true)
+        ctx.draw(srcCG, in: CGRect(x: 0, y: 0, width: pixels, height: pixels))
+        return ctx.makeImage()
     }
 }

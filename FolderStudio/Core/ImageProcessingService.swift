@@ -168,16 +168,78 @@ public final class ImageProcessingService: @unchecked Sendable {
             return cached
         }
 
-        // Primary: Apple Vision Foreground Instance Mask (macOS 14+)
+        // Inspect borders first: if already transparent keep untouched; if flat uniform backdrop (logos/graphics),
+        // prefer crisp BFS border flood-fill so sharp edges and white interiors are preserved.
+        let borderAnalysis = analyzeImageBorder(image)
+        if borderAnalysis.alreadyTransparent {
+            if let cacheKey { bgRemovedCache.setObject(image, forKey: cacheKey as NSString) }
+            return image
+        }
+
+        if borderAnalysis.isUniformSolidBorder,
+           let floodResult = removeUniformCornerBackground(from: image) {
+            if let cacheKey { bgRemovedCache.setObject(floodResult, forKey: cacheKey as NSString) }
+            return floodResult
+        }
+
+        // Photographic subjects: Apple Vision Foreground Instance Mask (macOS 14+)
         if let visionResult = removeBackgroundUsingVision(image) {
             if let cacheKey { bgRemovedCache.setObject(visionResult, forKey: cacheKey as NSString) }
             return visionResult
         }
 
-        // Fallback for flat graphics/logos where Vision finds no photographic subject: corner color chroma removal
+        // Fallback when Vision detects no photographic instance
         let chromaResult = removeUniformCornerBackground(from: image) ?? image
         if let cacheKey { bgRemovedCache.setObject(chromaResult, forKey: cacheKey as NSString) }
         return chromaResult
+    }
+
+    private func analyzeImageBorder(_ cgImage: CGImage) -> (alreadyTransparent: Bool, isUniformSolidBorder: Bool) {
+        let w = min(cgImage.width, 64)
+        let h = min(cgImage.height, 64)
+        guard w >= 4, h >= 4 else { return (false, false) }
+        var buf = [UInt8](repeating: 0, count: w * h * 4)
+        let cs = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &buf,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return (false, false) }
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+
+        var borderOffsets: [Int] = []
+        for x in 0..<w {
+            borderOffsets.append(x * 4)
+            borderOffsets.append(((h - 1) * w + x) * 4)
+        }
+        for y in 1..<(h - 1) {
+            borderOffsets.append((y * w) * 4)
+            borderOffsets.append((y * w + (w - 1)) * 4)
+        }
+
+        let transparentCount = borderOffsets.filter { buf[$0 + 3] < 40 }.count
+        if transparentCount > borderOffsets.count / 3 {
+            return (true, false)
+        }
+
+        let refR = Int(buf[borderOffsets[0]])
+        let refG = Int(buf[borderOffsets[0] + 1])
+        let refB = Int(buf[borderOffsets[0] + 2])
+        var matching = 0
+        for off in borderOffsets {
+            let dr = Int(buf[off]) - refR
+            let dg = Int(buf[off + 1]) - refG
+            let db = Int(buf[off + 2]) - refB
+            if dr * dr + dg * dg + db * db <= 16 * 16 {
+                matching += 1
+            }
+        }
+        let isUniform = Double(matching) / Double(borderOffsets.count) >= 0.90
+        return (false, isUniform)
     }
 
     private func removeBackgroundUsingVision(_ cgImage: CGImage) -> CGImage? {
@@ -236,19 +298,80 @@ public final class ImageProcessingService: @unchecked Sendable {
         let refG = corners.reduce(0) { $0 + Int(pixels[$1 + 1]) } / 4
         let refB = corners.reduce(0) { $0 + Int(pixels[$1 + 2]) } / 4
 
-        let threshold = 42.0
-        for i in stride(from: 0, to: pixels.count, by: 4) {
-            let dr = Double(Int(pixels[i]) - refR)
-            let dg = Double(Int(pixels[i + 1]) - refG)
-            let db = Double(Int(pixels[i + 2]) - refB)
-            let dist = sqrt(dr * dr + dg * dg + db * db)
-            if dist < threshold {
-                let feather = max(0.0, (dist - threshold * 0.55) / (threshold * 0.45))
-                let factor = min(1.0, feather)
-                pixels[i] = UInt8(Double(pixels[i]) * factor)
-                pixels[i + 1] = UInt8(Double(pixels[i + 1]) * factor)
-                pixels[i + 2] = UInt8(Double(pixels[i + 2]) * factor)
-                pixels[i + 3] = UInt8(Double(pixels[i + 3]) * factor)
+        // BFS flood-fill starting strictly from border pixels matching the background color,
+        // so white/light interiors inside the subject are never punched out.
+        let totalPixels = width * height
+        var visited = [UInt8](repeating: 0, count: totalPixels)
+        var isBackground = [UInt8](repeating: 0, count: totalPixels)
+        var queue = [Int]()
+        queue.reserveCapacity(width * 4)
+
+        let hardThreshold = 38.0
+        func colorDistance(_ pixelIndex: Int) -> Double {
+            let off = pixelIndex * 4
+            let dr = Double(Int(pixels[off]) - refR)
+            let dg = Double(Int(pixels[off + 1]) - refG)
+            let db = Double(Int(pixels[off + 2]) - refB)
+            return sqrt(dr * dr + dg * dg + db * db)
+        }
+
+        func tryEnqueue(_ x: Int, _ y: Int) {
+            let idx = y * width + x
+            if visited[idx] != 0 { return }
+            visited[idx] = 1
+            if colorDistance(idx) <= hardThreshold {
+                isBackground[idx] = 1
+                queue.append(idx)
+            }
+        }
+
+        for x in 0..<width {
+            tryEnqueue(x, 0)
+            tryEnqueue(x, height - 1)
+        }
+        for y in 1..<(height - 1) {
+            tryEnqueue(0, y)
+            tryEnqueue(width - 1, y)
+        }
+
+        var head = 0
+        while head < queue.count {
+            let cur = queue[head]
+            head += 1
+            let x = cur % width
+            let y = cur / width
+            if x > 0 { tryEnqueue(x - 1, y) }
+            if x + 1 < width { tryEnqueue(x + 1, y) }
+            if y > 0 { tryEnqueue(x, y - 1) }
+            if y + 1 < height { tryEnqueue(x, y + 1) }
+        }
+
+        // Clear connected background pixels and softly feather 1px boundary pixels
+        for idx in 0..<totalPixels {
+            let off = idx * 4
+            if isBackground[idx] != 0 {
+                pixels[off] = 0
+                pixels[off + 1] = 0
+                pixels[off + 2] = 0
+                pixels[off + 3] = 0
+            } else {
+                let x = idx % width
+                let y = idx / width
+                let touchesBg =
+                    (x > 0 && isBackground[idx - 1] != 0) ||
+                    (x + 1 < width && isBackground[idx + 1] != 0) ||
+                    (y > 0 && isBackground[idx - width] != 0) ||
+                    (y + 1 < height && isBackground[idx + width] != 0)
+                if touchesBg {
+                    let dist = colorDistance(idx)
+                    if dist < hardThreshold * 1.45 {
+                        let factor = max(0.2, min(1.0, (dist - hardThreshold * 0.7) / (hardThreshold * 0.75)))
+                        pixels[off] = UInt8(Double(pixels[off]) * factor)
+                        pixels[off + 1] = UInt8(Double(pixels[off + 1]) * factor)
+                        pixels[off + 2] = UInt8(Double(pixels[off + 2]) * factor)
+                        pixels[off + 3] = UInt8(Double(pixels[off + 3]) * factor)
+                    }
+                }
             }
         }
         return ctx.makeImage()
@@ -398,10 +521,11 @@ public final class ImageProcessingService: @unchecked Sendable {
         ctx.saveGState()
         defer { ctx.restoreGState() }
 
+        let keepMaskUpright = (layer.kind == .image && (layer.maskShape == .fullFolder || layer.maskShape == .folderFitted))
         let centerX = 256.0 + layer.offsetX
         let centerY = 256.0 + layer.offsetY
         ctx.translateBy(x: centerX, y: centerY)
-        if layer.rotation != 0 {
+        if !keepMaskUpright && layer.rotation != 0 {
             ctx.rotate(by: CGFloat(layer.rotation * .pi / 180.0))
         }
         if layer.scale != 1.0 {
@@ -423,7 +547,7 @@ public final class ImageProcessingService: @unchecked Sendable {
                 in: ctx
             )
         case .image:
-            drawUploadedImageLayer(layer, in: ctx)
+            drawUploadedImageLayer(layer, rotatePhotoInsideMask: keepMaskUpright, in: ctx)
         case .svgIcon:
             drawSVGLayer(layer, in: ctx)
         case .emoji:
@@ -448,7 +572,15 @@ public final class ImageProcessingService: @unchecked Sendable {
         let radius = CGFloat(min(max(cfg.cornerRadius, 0), rect.width * 0.5))
         let clipPath = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
 
+        // Cast outer drop shadow / glow unclipped before clipping interior fill
         ctx.saveGState()
+        ctx.addPath(clipPath)
+        ctx.setFillColor(cfg.primaryColor.cgColor)
+        ctx.fillPath()
+        ctx.restoreGState()
+
+        ctx.saveGState()
+        ctx.setShadow(offset: .zero, blur: 0, color: nil)
         ctx.addPath(clipPath)
         ctx.clip()
 
@@ -559,9 +691,17 @@ public final class ImageProcessingService: @unchecked Sendable {
     // MARK: - Authentic macOS Folder Chassis Renderer (All 6 Styles)
 
     public func makeFolderFrontPath(style: FolderChassisStyle) -> CGPath {
-        let corner: CGFloat = (style == .rounded || style == .threeD) ? 38 : (style == .flat ? 20 : 28)
-        let frontRect = CGRect(x: 42, y: 150, width: 428, height: 294)
+        let corner = Self.folderCornerRadius(for: style)
+        let frontRect = CGRect(x: 42, y: 154, width: 428, height: 290)
         return CGPath(roundedRect: frontRect, cornerWidth: corner, cornerHeight: corner, transform: nil)
+    }
+
+    private static func folderCornerRadius(for style: FolderChassisStyle) -> CGFloat {
+        switch style {
+        case .flat: return 18
+        case .rounded, .threeD: return 30
+        default: return 26
+        }
     }
 
     private func makeFolderBackSilhouette(cornerRadius: CGFloat) -> CGPath {
@@ -572,22 +712,23 @@ public final class ImageProcessingService: @unchecked Sendable {
         let tabEnd: CGFloat = 204
         let shoulderY: CGFloat = 132
         let bottom: CGFloat = 444
-        let r = cornerRadius
+        let topR = min(cornerRadius, 22)
+        let botR = cornerRadius
 
-        p.move(to: CGPoint(x: left, y: topTab + r))
-        p.addQuadCurve(to: CGPoint(x: left + r, y: topTab), control: CGPoint(x: left, y: topTab))
-        p.addLine(to: CGPoint(x: tabEnd - 24, y: topTab))
+        p.move(to: CGPoint(x: left, y: topTab + topR))
+        p.addArc(tangent1End: CGPoint(x: left, y: topTab), tangent2End: CGPoint(x: left + topR, y: topTab), radius: topR)
+        p.addLine(to: CGPoint(x: tabEnd - 22, y: topTab))
         p.addCurve(
-            to: CGPoint(x: tabEnd + 26, y: shoulderY),
+            to: CGPoint(x: tabEnd + 24, y: shoulderY),
             control1: CGPoint(x: tabEnd + 2, y: topTab),
             control2: CGPoint(x: tabEnd + 4, y: shoulderY)
         )
-        p.addLine(to: CGPoint(x: right - r, y: shoulderY))
-        p.addQuadCurve(to: CGPoint(x: right, y: shoulderY + r), control: CGPoint(x: right, y: shoulderY))
-        p.addLine(to: CGPoint(x: right, y: bottom - r))
-        p.addQuadCurve(to: CGPoint(x: right - r, y: bottom), control: CGPoint(x: right, y: bottom))
-        p.addLine(to: CGPoint(x: left + r, y: bottom))
-        p.addQuadCurve(to: CGPoint(x: left, y: bottom - r), control: CGPoint(x: left, y: bottom))
+        p.addLine(to: CGPoint(x: right - topR, y: shoulderY))
+        p.addArc(tangent1End: CGPoint(x: right, y: shoulderY), tangent2End: CGPoint(x: right, y: shoulderY + topR), radius: topR)
+        p.addLine(to: CGPoint(x: right, y: bottom - botR))
+        p.addArc(tangent1End: CGPoint(x: right, y: bottom), tangent2End: CGPoint(x: right - botR, y: bottom), radius: botR)
+        p.addLine(to: CGPoint(x: left + botR, y: bottom))
+        p.addArc(tangent1End: CGPoint(x: left, y: bottom), tangent2End: CGPoint(x: left, y: bottom - botR), radius: botR)
         p.closeSubpath()
         return p
     }
@@ -604,13 +745,21 @@ public final class ImageProcessingService: @unchecked Sendable {
         guard style != .none else { return }
 
         let cs = CGColorSpaceCreateDeviceRGB()
-        let corner: CGFloat = (style == .rounded || style == .threeD) ? 38 : (style == .flat ? 20 : 28)
+        let corner = Self.folderCornerRadius(for: style)
         let backPath = makeFolderBackSilhouette(cornerRadius: corner)
         let frontRect = CGRect(x: 42, y: 154, width: 428, height: 290)
         let frontPath = CGPath(roundedRect: frontRect, cornerWidth: corner, cornerHeight: corner, transform: nil)
 
-        // 1. Draw back tab & upper shell
+        // 0. Unclipped silhouette fill casts authentic outer drop shadow / outer glow!
         ctx.saveGState()
+        ctx.addPath(backPath)
+        ctx.setFillColor(style == .minimal ? primary.cgColor : tabColor.darkened(by: 0.12).cgColor)
+        ctx.fillPath()
+        ctx.restoreGState()
+
+        // 1. Draw back tab & upper shell (clipped, without re-casting shadow)
+        ctx.saveGState()
+        ctx.setShadow(offset: .zero, blur: 0, color: nil)
         ctx.addPath(backPath)
         ctx.clip()
 
@@ -630,14 +779,14 @@ public final class ImageProcessingService: @unchecked Sendable {
         }
         ctx.restoreGState()
 
-        // 2. Crisp paper-sheet peek inside 3D / Classic / Glossy folders for authentic macOS realism
+        // 2. Crisp paper-sheet peek tucked cleanly inside 3D / Classic / Glossy folders (zero corner overhang)
         if style == .threeD || style == .classic || style == .glossy {
-            let sheetRect = CGRect(x: 68, y: 136, width: 376, height: 42)
-            let sheetPath = CGPath(roundedRect: sheetRect, cornerWidth: 14, cornerHeight: 14, transform: nil)
+            let sheetRect = CGRect(x: 78, y: 140, width: 356, height: 30)
+            let sheetPath = CGPath(roundedRect: sheetRect, cornerWidth: 10, cornerHeight: 10, transform: nil)
             ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: 2), blur: 6, color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.14))
+            ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: 4, color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.12))
             ctx.addPath(sheetPath)
-            ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: style == .threeD ? 0.90 : 0.45))
+            ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: style == .threeD ? 0.88 : 0.42))
             ctx.fillPath()
             ctx.restoreGState()
         }
@@ -655,7 +804,7 @@ public final class ImageProcessingService: @unchecked Sendable {
             let midCol = primary.cgColor
             let botCol = secondary.cgColor
             if let grad = CGGradient(colorsSpace: cs, colors: [topCol, midCol, botCol] as CFArray, locations: [0, 0.48, 1]) {
-                ctx.drawLinearGradient(grad, start: CGPoint(x: 256, y: frontRect.minY), end: CGPoint(x: 256, y: frontRect.maxY), options: [])
+                ctx.drawLinearGradient(grad, start: CGPoint(x: 256, y: frontRect.minY), end: CGPoint(x: 256, y: frontRect.maxY), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
             }
             // Iconic macOS top rim bevel highlight & bottom subtle crease
             ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.34))
@@ -667,7 +816,7 @@ public final class ImageProcessingService: @unchecked Sendable {
             let topCol = primary.lightened(by: 0.10).cgColor
             let botCol = secondary.lightened(by: 0.04).cgColor
             if let grad = CGGradient(colorsSpace: cs, colors: [topCol, botCol] as CFArray, locations: [0, 1]) {
-                ctx.drawLinearGradient(grad, start: CGPoint(x: 100, y: frontRect.minY), end: CGPoint(x: 410, y: frontRect.maxY), options: [])
+                ctx.drawLinearGradient(grad, start: CGPoint(x: 100, y: frontRect.minY), end: CGPoint(x: 410, y: frontRect.maxY), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
             }
             // Soft pillowy inner highlight
             ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.35))
@@ -688,7 +837,7 @@ public final class ImageProcessingService: @unchecked Sendable {
             let midCol = primary.cgColor
             let botCol = secondary.darkened(by: 0.12).cgColor
             if let grad = CGGradient(colorsSpace: cs, colors: [topCol, midCol, botCol] as CFArray, locations: [0, 0.52, 1]) {
-                ctx.drawLinearGradient(grad, start: CGPoint(x: 150, y: frontRect.minY), end: CGPoint(x: 340, y: frontRect.maxY), options: [])
+                ctx.drawLinearGradient(grad, start: CGPoint(x: 150, y: frontRect.minY), end: CGPoint(x: 340, y: frontRect.maxY), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
             }
             // Radial top-left studio light
             if let radial = CGGradient(
@@ -699,10 +848,10 @@ public final class ImageProcessingService: @unchecked Sendable {
                 ctx.drawRadialGradient(
                     radial,
                     startCenter: CGPoint(x: 130, y: 185),
-                    startRadius: 8,
+                    startRadius: 0,
                     endCenter: CGPoint(x: 160, y: 215),
                     endRadius: 240,
-                    options: []
+                    options: [.drawsBeforeStartLocation]
                 )
             }
             // Extruded bottom thickness edge
@@ -786,9 +935,9 @@ public final class ImageProcessingService: @unchecked Sendable {
         }
     }
 
-    // MARK: - Uploaded Image Layer (Non-Destructive Adjustments & Masking)
+    // MARK: - Uploaded Image Layer (Non-Destructive Adjustments, Full-Folder & Pocket Coverage)
 
-    private func drawUploadedImageLayer(_ layer: IconLayer, in ctx: CGContext) {
+    private func drawUploadedImageLayer(_ layer: IconLayer, rotatePhotoInsideMask: Bool = false, in ctx: CGContext) {
         guard let relPath = layer.imageRelativePath,
               var cgImg = loadCGImage(relativePath: relPath, maxDimension: 1024) else {
             return
@@ -810,15 +959,19 @@ public final class ImageProcessingService: @unchecked Sendable {
             }
         }
 
+        let effectiveFinish: FolderChassisStyle = (layer.imageFinishStyle == .none ? .threeD : layer.imageFinishStyle)
+        let folderCorner = Self.folderCornerRadius(for: effectiveFinish)
+        let isFolderCover = (layer.maskShape == .fullFolder || layer.maskShape == .folderFitted)
+
         let targetRect: CGRect
         let clipPath: CGPath?
         switch layer.maskShape {
-        case .none:
-            targetRect = CGRect(x: 96, y: 120, width: 320, height: 320)
-            clipPath = nil
-        case .square:
-            targetRect = CGRect(x: 112, y: 158, width: 288, height: 264)
-            clipPath = CGPath(rect: targetRect, transform: nil)
+        case .fullFolder:
+            targetRect = CGRect(x: 42, y: 88, width: 428, height: 356)
+            clipPath = makeFolderBackSilhouette(cornerRadius: folderCorner)
+        case .folderFitted:
+            targetRect = CGRect(x: 42, y: 154, width: 428, height: 290)
+            clipPath = CGPath(roundedRect: targetRect, cornerWidth: folderCorner, cornerHeight: folderCorner, transform: nil)
         case .roundedSquare:
             targetRect = CGRect(x: 112, y: 164, width: 288, height: 252)
             let cr = CGFloat(min(max(layer.maskCornerRadius, 0), min(targetRect.width, targetRect.height) * 0.5))
@@ -826,42 +979,120 @@ public final class ImageProcessingService: @unchecked Sendable {
         case .circle:
             targetRect = CGRect(x: 132, y: 168, width: 248, height: 248)
             clipPath = CGPath(ellipseIn: targetRect, transform: nil)
-        case .folderFitted:
-            targetRect = CGRect(x: 52, y: 162, width: 408, height: 274)
-            clipPath = CGPath(roundedRect: targetRect, cornerWidth: 26, cornerHeight: 26, transform: nil)
+        case .square:
+            targetRect = CGRect(x: 112, y: 158, width: 288, height: 264)
+            clipPath = CGPath(rect: targetRect, transform: nil)
+        case .none:
+            targetRect = CGRect(x: 96, y: 120, width: 320, height: 320)
+            clipPath = nil
+        }
+
+        // Cast outer shadow / glow unclipped when using a mask shape.
+        // In .fullFolder mode, always fill with the customizable base color so transparent/cutout images or zoomed-out crops sit cleanly inside a complete macOS folder silhouette.
+        if let clipPath {
+            let shouldFillBaseSilhouette: Bool
+            if layer.maskShape == .fullFolder {
+                shouldFillBaseSilhouette = true
+            } else {
+                shouldFillBaseSilhouette = !layer.removeBackground
+            }
+            if shouldFillBaseSilhouette {
+                ctx.saveGState()
+                ctx.addPath(clipPath)
+                let baseFill = isFolderCover
+                    ? layer.imageColorTint.cgColor
+                    : CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+                ctx.setFillColor(baseFill)
+                ctx.fillPath()
+                ctx.restoreGState()
+            }
         }
 
         ctx.saveGState()
         if let clipPath {
+            // Clear inherited outer drop shadow while painting interior pixels & overlays
+            ctx.setShadow(offset: .zero, blur: 0, color: nil)
             ctx.addPath(clipPath)
             ctx.clip()
         }
 
-        // Aspect-fill inside targetRect with user pan/zoom
+        // Aspect-fill inside targetRect with user pan/zoom (and upright-mask interior rotation for folder-cover modes)
         let imgW = CGFloat(cgImg.width)
         let imgH = CGFloat(cgImg.height)
         let zoom = CGFloat(max(0.25, layer.imageCropZoom))
+        let photoRad: CGFloat = rotatePhotoInsideMask ? CGFloat(layer.rotation * .pi / 180.0) : 0
         let baseScale: CGFloat
         if layer.maskShape == .none {
             baseScale = min(targetRect.width / max(imgW, 1), targetRect.height / max(imgH, 1))
+        } else if rotatePhotoInsideMask && abs(layer.rotation) > 0.01 {
+            let cosA = abs(cos(photoRad))
+            let sinA = abs(sin(photoRad))
+            let reqW = targetRect.width * cosA + targetRect.height * sinA
+            let reqH = targetRect.width * sinA + targetRect.height * cosA
+            baseScale = max(reqW / max(imgW, 1), reqH / max(imgH, 1))
         } else {
             baseScale = max(targetRect.width / max(imgW, 1), targetRect.height / max(imgH, 1))
         }
         let drawW = imgW * baseScale * zoom
         let drawH = imgH * baseScale * zoom
-        let drawRect = CGRect(
-            x: targetRect.midX - drawW * 0.5 + CGFloat(layer.imageCropOffsetX),
-            y: targetRect.midY - drawH * 0.5 + CGFloat(layer.imageCropOffsetY),
-            width: drawW,
-            height: drawH
-        )
 
-        drawCGImageTopDown(cgImg, in: drawRect, ctx: ctx)
+        if rotatePhotoInsideMask && abs(layer.rotation) > 0.01 {
+            ctx.saveGState()
+            ctx.translateBy(
+                x: targetRect.midX + CGFloat(layer.imageCropOffsetX),
+                y: targetRect.midY + CGFloat(layer.imageCropOffsetY)
+            )
+            ctx.rotate(by: photoRad)
+            let localRect = CGRect(x: -drawW * 0.5, y: -drawH * 0.5, width: drawW, height: drawH)
+            drawCGImageTopDown(cgImg, in: localRect, ctx: ctx)
+            ctx.restoreGState()
+        } else {
+            let drawRect = CGRect(
+                x: targetRect.midX - drawW * 0.5 + CGFloat(layer.imageCropOffsetX),
+                y: targetRect.midY - drawH * 0.5 + CGFloat(layer.imageCropOffsetY),
+                width: drawW,
+                height: drawH
+            )
+            drawCGImageTopDown(cgImg, in: drawRect, ctx: ctx)
+        }
+
+        // Optional color tint wash for full-folder & front-pocket modes
+        if isFolderCover && layer.imageColorTintOpacity > 0.005 {
+            let tintAlpha = CGFloat(min(max(layer.imageColorTintOpacity, 0), 0.90))
+            ctx.saveGState()
+            ctx.setFillColor(layer.imageColorTint.withAlpha(tintAlpha).cgColor)
+            ctx.fill(targetRect)
+            ctx.restoreGState()
+        }
+
+        // Customizable macOS folder depth, tab crease, and finish lighting overlays
+        if isFolderCover && layer.imageFolderDepthIntensity > 0.005, let clipPath {
+            drawFolderCoverRealismOverlay(
+                maskShape: layer.maskShape,
+                finishStyle: effectiveFinish,
+                depthIntensity: CGFloat(min(max(layer.imageFolderDepthIntensity, 0), 1.0)),
+                showTabCrease: layer.imageShowTabCrease,
+                clipPath: clipPath,
+                in: ctx
+            )
+        }
+
+        // Optional inner shadow effect
+        if layer.innerShadow.enabled, let clipPath {
+            ctx.saveGState()
+            ctx.setStrokeColor(layer.innerShadow.color.withAlpha(layer.innerShadow.opacity).cgColor)
+            ctx.setLineWidth(CGFloat(max(2, layer.innerShadow.radius * 0.7)))
+            ctx.addPath(clipPath)
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+
         ctx.restoreGState()
 
         if layer.border.enabled && layer.border.width > 0 {
             ctx.saveGState()
             ctx.setShadow(offset: .zero, blur: 0, color: nil)
+            ctx.setLineJoin(.round)
             if let clipPath {
                 ctx.addPath(clipPath)
             } else {
@@ -872,6 +1103,200 @@ public final class ImageProcessingService: @unchecked Sendable {
             ctx.strokePath()
             ctx.restoreGState()
         }
+    }
+
+    private func drawFolderCoverRealismOverlay(
+        maskShape: ImageMaskShape,
+        finishStyle: FolderChassisStyle,
+        depthIntensity depth: CGFloat,
+        showTabCrease: Bool,
+        clipPath: CGPath,
+        in ctx: CGContext
+    ) {
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let corner = Self.folderCornerRadius(for: finishStyle)
+        let frontRect = CGRect(x: 42, y: 154, width: 428, height: 290)
+        let frontPath = CGPath(roundedRect: frontRect, cornerWidth: corner, cornerHeight: corner, transform: nil)
+
+        // 1. In Full Folder mode with Tab Crease enabled, recess the upper tab plane behind the front pocket
+        if maskShape == .fullFolder && showTabCrease {
+            ctx.saveGState()
+            let upperBand = CGRect(x: 42, y: 88, width: 428, height: 110)
+            ctx.clip(to: upperBand)
+            ctx.addRect(upperBand)
+            ctx.addPath(frontPath)
+            ctx.clip(using: .evenOdd)
+
+            let tabTop = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.12 * depth)
+            let tabBot = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.34 * depth)
+            if let tabGrad = CGGradient(colorsSpace: cs, colors: [tabTop, tabBot] as CFArray, locations: [0, 1]) {
+                ctx.drawLinearGradient(
+                    tabGrad,
+                    start: CGPoint(x: 256, y: 88),
+                    end: CGPoint(x: 256, y: 164),
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                )
+            }
+            ctx.restoreGState()
+
+            // Crisp separation shadow along the upper ridge of the front pocket
+            ctx.saveGState()
+            ctx.clip(to: CGRect(x: 42, y: 146, width: 428, height: 42))
+            ctx.addPath(frontPath)
+            ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.30 * depth))
+            ctx.setLineWidth(3.0)
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+
+        // 2. Finish-specific surface shading across the front pocket (or full silhouette if crease disabled)
+        ctx.saveGState()
+        let surfaceRect: CGRect
+        let surfacePath: CGPath
+        if maskShape == .fullFolder && !showTabCrease {
+            surfaceRect = CGRect(x: 42, y: 88, width: 428, height: 356)
+            surfacePath = clipPath
+        } else {
+            surfaceRect = frontRect
+            surfacePath = frontPath
+        }
+        ctx.addPath(surfacePath)
+        ctx.clip()
+
+        switch finishStyle {
+        case .classic:
+            let topLight = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.14 * depth)
+            let midClear = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0)
+            let botShade = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.24 * depth)
+            if let grad = CGGradient(colorsSpace: cs, colors: [topLight, midClear, botShade] as CFArray, locations: [0, 0.48, 1]) {
+                ctx.drawLinearGradient(
+                    grad,
+                    start: CGPoint(x: 256, y: surfaceRect.minY),
+                    end: CGPoint(x: 256, y: surfaceRect.maxY),
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                )
+            }
+            ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.36 * depth))
+            ctx.fill(CGRect(x: surfaceRect.minX, y: surfaceRect.minY, width: surfaceRect.width, height: 3.5))
+            ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.18 * depth))
+            ctx.fill(CGRect(x: surfaceRect.minX, y: surfaceRect.maxY - 6, width: surfaceRect.width, height: 6))
+
+        case .rounded:
+            let topLight = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.12 * depth)
+            let botShade = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.18 * depth)
+            if let grad = CGGradient(colorsSpace: cs, colors: [topLight, botShade] as CFArray, locations: [0, 1]) {
+                ctx.drawLinearGradient(
+                    grad,
+                    start: CGPoint(x: 100, y: surfaceRect.minY),
+                    end: CGPoint(x: 410, y: surfaceRect.maxY),
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                )
+            }
+            ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.34 * depth))
+            ctx.setLineWidth(4.5)
+            ctx.addPath(surfacePath)
+            ctx.strokePath()
+
+        case .flat:
+            ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.18 * depth))
+            ctx.fill(CGRect(x: surfaceRect.minX, y: surfaceRect.minY, width: surfaceRect.width, height: 2.5))
+            ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.14 * depth))
+            ctx.fill(CGRect(x: surfaceRect.minX, y: surfaceRect.maxY - 10, width: surfaceRect.width, height: 10))
+
+        case .threeD:
+            let topLight = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.16 * depth)
+            let midClear = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0)
+            let botShade = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.28 * depth)
+            if let grad = CGGradient(colorsSpace: cs, colors: [topLight, midClear, botShade] as CFArray, locations: [0, 0.54, 1]) {
+                ctx.drawLinearGradient(
+                    grad,
+                    start: CGPoint(x: 150, y: surfaceRect.minY),
+                    end: CGPoint(x: 340, y: surfaceRect.maxY),
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                )
+            }
+            if let radial = CGGradient(
+                colorsSpace: cs,
+                colors: [CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.26 * depth), CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0)] as CFArray,
+                locations: [0, 1]
+            ) {
+                ctx.drawRadialGradient(
+                    radial,
+                    startCenter: CGPoint(x: 130, y: surfaceRect.minY + 34),
+                    startRadius: 0,
+                    endCenter: CGPoint(x: 160, y: surfaceRect.minY + 64),
+                    endRadius: 235,
+                    options: [.drawsBeforeStartLocation]
+                )
+            }
+            ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.28 * depth))
+            ctx.fill(CGRect(x: surfaceRect.minX, y: surfaceRect.maxY - 10, width: surfaceRect.width, height: 10))
+            ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.44 * depth))
+            ctx.fill(CGRect(x: surfaceRect.minX, y: surfaceRect.minY, width: surfaceRect.width, height: 4))
+
+        case .minimal:
+            let botShade = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.14 * depth)
+            let topClear = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0)
+            if let grad = CGGradient(colorsSpace: cs, colors: [topClear, botShade] as CFArray, locations: [0.5, 1]) {
+                ctx.drawLinearGradient(
+                    grad,
+                    start: CGPoint(x: 256, y: surfaceRect.minY),
+                    end: CGPoint(x: 256, y: surfaceRect.maxY),
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                )
+            }
+            ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.30 * depth))
+            ctx.setLineWidth(4)
+            ctx.addPath(surfacePath)
+            ctx.strokePath()
+
+        case .glossy:
+            let botShade = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.22 * depth)
+            let topClear = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0)
+            if let grad = CGGradient(colorsSpace: cs, colors: [topClear, botShade] as CFArray, locations: [0.45, 1]) {
+                ctx.drawLinearGradient(
+                    grad,
+                    start: CGPoint(x: 256, y: surfaceRect.minY),
+                    end: CGPoint(x: 256, y: surfaceRect.maxY),
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                )
+            }
+            let glossPath = CGMutablePath()
+            glossPath.move(to: CGPoint(x: surfaceRect.minX, y: surfaceRect.minY))
+            glossPath.addLine(to: CGPoint(x: surfaceRect.maxX, y: surfaceRect.minY))
+            glossPath.addLine(to: CGPoint(x: surfaceRect.maxX, y: surfaceRect.minY + 108))
+            glossPath.addQuadCurve(
+                to: CGPoint(x: surfaceRect.minX, y: surfaceRect.minY + 148),
+                control: CGPoint(x: 256, y: surfaceRect.minY + 178)
+            )
+            glossPath.closeSubpath()
+            ctx.addPath(glossPath)
+            ctx.clip()
+            if let sheen = CGGradient(
+                colorsSpace: cs,
+                colors: [CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.44 * depth), CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.04 * depth)] as CFArray,
+                locations: [0, 1]
+            ) {
+                ctx.drawLinearGradient(
+                    sheen,
+                    start: CGPoint(x: 256, y: surfaceRect.minY),
+                    end: CGPoint(x: 256, y: surfaceRect.minY + 165),
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                )
+            }
+
+        case .none:
+            break
+        }
+        ctx.restoreGState()
+
+        // 3. Subtle specular inner rim around the full silhouette so photo folders stay crisp on Light & Dark desktops
+        ctx.saveGState()
+        ctx.addPath(clipPath)
+        ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.24 * depth))
+        ctx.setLineWidth(2.5)
+        ctx.strokePath()
+        ctx.restoreGState()
     }
 
     // MARK: - SVG Icon Layer
@@ -955,12 +1380,13 @@ public final class ImageProcessingService: @unchecked Sendable {
         guard !layer.text.isEmpty else { return }
 
         let nsWeight: NSFont.Weight
+        let managerWeight: Int
         switch layer.fontWeight {
-        case .regular: nsWeight = .regular
-        case .medium: nsWeight = .medium
-        case .semibold: nsWeight = .semibold
-        case .bold: nsWeight = .bold
-        case .heavy: nsWeight = .heavy
+        case .regular: nsWeight = .regular; managerWeight = 5
+        case .medium: nsWeight = .medium; managerWeight = 6
+        case .semibold: nsWeight = .semibold; managerWeight = 8
+        case .bold: nsWeight = .bold; managerWeight = 9
+        case .heavy: nsWeight = .heavy; managerWeight = 11
         }
 
         let fontSize = CGFloat(max(10, layer.fontSize))
@@ -974,6 +1400,13 @@ public final class ImageProcessingService: @unchecked Sendable {
             }
         } else if layer.fontFamily == "SF Mono" {
             font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: nsWeight)
+        } else if let styled = NSFontManager.shared.font(
+            withFamily: layer.fontFamily,
+            traits: managerWeight >= 8 ? [.boldFontMask] : [],
+            weight: managerWeight,
+            size: fontSize
+        ) {
+            font = styled
         } else if let custom = NSFont(name: layer.fontFamily, size: fontSize) {
             font = custom
         } else {

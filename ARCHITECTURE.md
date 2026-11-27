@@ -4,7 +4,7 @@
 
 Folder Studio is engineered strictly with Apple-native frameworks — **Swift 6** strict concurrency (`-swift-version 6`), **SwiftUI**, **AppKit**, **Core Graphics**, **Core Image**, **Core Text**, **Vision**, and **SwiftData**. No Electron, Tauri, React Native, or web views are used.
 
-- **Separation of Concerns:** All rendering, filesystem safety, persistence, SVG parsing, emoji composition, licensing, and update logic live in `FolderStudio/Core/` and `FolderStudio/Persistence/`. SwiftUI views in `FolderStudio/Features/` are pure state-driven presentations bound to the `@Observable @MainActor` `AppState` coordinator.
+- **Separation of Concerns:** All rendering, filesystem safety, persistence, SVG parsing, emoji composition, and update logic live in `FolderStudio/Core/` and `FolderStudio/Persistence/`. SwiftUI views in `FolderStudio/Features/` are pure state-driven presentations bound to the `@Observable @MainActor` `AppState` coordinator.
 - **Explicit SwiftData `PersistentModel` Conformance:** All 6 persisted models (`FolderItem`, `CustomDesign`, `UploadedImageRecord`, `BulkPreset`, `BackupRecord`, `RecentActivityRecord`) explicitly conform to `SwiftData.PersistentModel` and `Observation.Observable` using `ObservationRegistrar` and `BackingData`. This guarantees genuine SQLite-backed SwiftData persistence across both Xcode builds and standalone Swift 6 Command Line Tools builds without relying on Xcode-only macro compiler plugins.
 
 ## 2. Folder Icon Application & Safety (`NSWorkspace` + Security-Scoped Bookmarks)
@@ -29,10 +29,10 @@ Folder Studio is engineered strictly with Apple-native frameworks — **Swift 6*
 
 ## 4. Visual Design System
 
-Inspired by refined minimalist macOS utility dashboards, Folder Studio uses a **Pure Apple White** primary canvas (`#FFFFFF`) paired with **Deep Indigo Purple** (`#3B28CC`) primary interaction accents, **Rich Black** (`#0A0A0F`) crisp ink/contrast pills, and **Warm Amber** (`#F59E0B`) activity peak highlights, Pro badges, and favorite stars — with full Obsidian Dark and System appearance support in Settings.
+Inspired by refined minimalist macOS utility dashboards, Folder Studio uses a **Pure Apple White** primary canvas (`#FFFFFF`) paired with **Deep Indigo Purple** (`#3B28CC`) primary interaction accents, **Rich Black** (`#0A0A0F`) crisp ink/contrast pills, and **Warm Amber** (`#F59E0B`) activity peak highlights and favorite stars — with full Obsidian Dark and System appearance support in Settings.
 
-## 5. Licensing, Open-Source Attribution & Sparkle Distribution
+## 5. Direct Full-Access Distribution, Open-Source Attribution & Sparkle Updates
 
-- **Offline-First Freemium (`LicenseManager`):** Core customization works completely offline with zero accounts. Feature gating (`ProFeature`) is isolated behind `LicenseManager`, ready for StoreKit 2, Paddle, or LemonSqueezy integration without altering UI or core services.
+- **Full Access Out of the Box:** Users who purchase and download Folder Studio from the website get complete, unrestricted access to all 320+ built-in icons, full-folder photo customization, unlimited saved designs, bulk customization, and backup/export tools immediately upon installation — no license keys, accounts, or paywalls.
 - **Bundled Open-Source Assets:** Pinned versions of **Lucide** (`0.469.0`, ISC), **Tabler** (`v3.25.0`, MIT), **Phosphor** (`v2.0.8`, MIT), and **Twemoji** (`v14.0.2`, MIT / CC BY 4.0) are stored offline in `FolderStudio/Resources/` alongside their original license texts and `asset_manifest.json`, surfaced in-app via **Open Source Licenses**.
 - **Sparkle 2 Updates (`AppUpdaterService`):** Wired with `#if canImport(Sparkle)` to drive `SPUStandardUpdaterController` automatically when linked in Xcode/SwiftPM Developer ID release builds while keeping standalone builds clean and error-free.

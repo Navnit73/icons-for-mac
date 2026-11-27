@@ -22,6 +22,65 @@ public struct BackupRestoreView: View {
         appState.backups.filter { !$0.isRestored }.count
     }
 
+    @ViewBuilder
+    private var backupActionButtons: some View {
+        if !selectedBackupIDs.isEmpty {
+            Button("Restore Selected (\(selectedBackupIDs.count))") {
+                let chosen = appState.backups.filter { selectedBackupIDs.contains($0.backupID) }
+                var earliestByPath: [String: BackupRecord] = [:]
+                for rec in chosen.reversed() where earliestByPath[rec.folderPath] == nil {
+                    earliestByPath[rec.folderPath] = rec
+                }
+                var ok = 0
+                var skipped = 0
+                for (_, rec) in earliestByPath {
+                    if appState.restoreBackupRecord(rec, silent: true) { ok += 1 } else { skipped += 1 }
+                }
+                selectedBackupIDs.removeAll()
+                let note = skipped > 0 ? " (\(skipped) unavailable)" : ""
+                appState.showBanner(skipped == 0 ? .success : .info, title: "Restored \(ok) selected folder\(ok == 1 ? "" : "s")\(note)")
+            }
+            .buttonStyle(BlackPillButtonStyle(compact: true))
+        }
+
+        Button {
+            if let data = appState.exportConfigurationBundle(),
+               let dest = appState.permissionManager.pickExportDestination(
+                defaultName: "FolderStudio-Backup-\(Date().formatted(.iso8601.year().month().day())).json",
+                contentType: .json
+               ) {
+                do {
+                    try data.write(to: dest, options: .atomic)
+                    appState.showBanner(.success, title: "Exported configuration to \(dest.lastPathComponent)")
+                } catch {
+                    appState.showBanner(.error, title: "Export Failed", detail: error.localizedDescription)
+                }
+            }
+        } label: {
+            Label("Export Config…", systemImage: "square.and.arrow.up")
+        }
+        .buttonStyle(SubtleOutlineButtonStyle(compact: true))
+
+        Button {
+            if let src = appState.permissionManager.pickConfigurationImportFile(),
+               let data = try? Data(contentsOf: src) {
+                do {
+                    let res = try appState.importConfigurationBundle(from: data)
+                    appState.showBanner(
+                        .success,
+                        title: "Imported Configuration",
+                        detail: "Added \(res.designs) designs, \(res.presets) presets, and \(res.backups) backup records."
+                    )
+                } catch {
+                    appState.showBanner(.error, title: "Import Failed", detail: error.localizedDescription)
+                }
+            }
+        } label: {
+            Label("Import Config…", systemImage: "square.and.arrow.down")
+        }
+        .buttonStyle(SubtleOutlineButtonStyle(compact: true))
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
             // Header
@@ -44,10 +103,9 @@ public struct BackupRestoreView: View {
                             Label("Undo Last Change", systemImage: "arrow.uturn.backward")
                         }
                         .buttonStyle(SubtleOutlineButtonStyle())
-                        .disabled(appState.folderIconService.recentUndoActions.isEmpty)
+                        .disabled(!appState.canUndoFolderChange)
 
                         Button {
-                            if !appState.requireProFeature(.fullBackupExport) { return }
                             confirmRestoreAll = true
                         } label: {
                             Label("Restore All (\(unrestoredCount))", systemImage: "arrow.counterclockwise.circle.fill")
@@ -57,71 +115,40 @@ public struct BackupRestoreView: View {
                     }
                 }
 
-                // Toolbar Actions
-                HStack(spacing: 10) {
-                    Toggle("Auto-Backup Before Modifying Folders", isOn: $appState.autoBackupEnabled)
-                        .toggleStyle(.switch)
-                        .tint(StudioTheme.deepIndigo)
-                        .font(.system(size: 12, weight: .medium))
+                // Toolbar Actions (responsive wrap for narrow windows)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        Toggle("Auto-Backup", isOn: $appState.autoBackupEnabled)
+                            .toggleStyle(.switch)
+                            .tint(StudioTheme.deepIndigo)
+                            .font(.system(size: 12, weight: .medium))
 
-                    Divider().frame(height: 18)
+                        Divider().frame(height: 18)
 
-                    Toggle("Show Restored", isOn: $showRestored)
-                        .toggleStyle(.checkbox)
-                        .font(.system(size: 12))
+                        Toggle("Show Restored", isOn: $showRestored)
+                            .toggleStyle(.checkbox)
+                            .font(.system(size: 12))
 
-                    Spacer()
+                        Spacer(minLength: 8)
 
-                    if !selectedBackupIDs.isEmpty {
-                        Button("Restore Selected (\(selectedBackupIDs.count))") {
-                            var ok = 0
-                            for rec in appState.backups where selectedBackupIDs.contains(rec.backupID) {
-                                if appState.restoreBackupRecord(rec, silent: true) { ok += 1 }
-                            }
-                            selectedBackupIDs.removeAll()
-                            appState.showBanner(.success, title: "Restored \(ok) selected backup\(ok == 1 ? "" : "s")")
-                        }
-                        .buttonStyle(BlackPillButtonStyle(compact: true))
+                        backupActionButtons
                     }
-
-                    Button {
-                        if !appState.requireProFeature(.fullBackupExport) { return }
-                        if let data = appState.exportConfigurationBundle(),
-                           let dest = appState.permissionManager.pickExportDestination(
-                            defaultName: "FolderStudio-Backup-\(Date().formatted(.iso8601.year().month().day())).json",
-                            contentType: .json
-                           ) {
-                            do {
-                                try data.write(to: dest, options: .atomic)
-                                appState.showBanner(.success, title: "Exported configuration to \(dest.lastPathComponent)")
-                            } catch {
-                                appState.showBanner(.error, title: "Export Failed", detail: error.localizedDescription)
-                            }
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 12) {
+                            Toggle("Auto-Backup", isOn: $appState.autoBackupEnabled)
+                                .toggleStyle(.switch)
+                                .tint(StudioTheme.deepIndigo)
+                                .font(.system(size: 12, weight: .medium))
+                            Toggle("Show Restored", isOn: $showRestored)
+                                .toggleStyle(.checkbox)
+                                .font(.system(size: 12))
+                            Spacer()
                         }
-                    } label: {
-                        Label("Export Config…", systemImage: "square.and.arrow.up")
-                    }
-                    .buttonStyle(SubtleOutlineButtonStyle(compact: true))
-
-                    Button {
-                        if !appState.requireProFeature(.fullBackupExport) { return }
-                        if let src = appState.permissionManager.pickConfigurationImportFile(),
-                           let data = try? Data(contentsOf: src) {
-                            do {
-                                let res = try appState.importConfigurationBundle(from: data)
-                                appState.showBanner(
-                                    .success,
-                                    title: "Imported Configuration",
-                                    detail: "Added \(res.designs) designs, \(res.presets) presets, and \(res.backups) backup records."
-                                )
-                            } catch {
-                                appState.showBanner(.error, title: "Import Failed", detail: error.localizedDescription)
-                            }
+                        HStack(spacing: 8) {
+                            backupActionButtons
+                            Spacer()
                         }
-                    } label: {
-                        Label("Import Config…", systemImage: "square.and.arrow.down")
                     }
-                    .buttonStyle(SubtleOutlineButtonStyle(compact: true))
                 }
             }
             .padding(18)

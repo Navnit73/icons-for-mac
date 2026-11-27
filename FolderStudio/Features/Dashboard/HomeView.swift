@@ -31,22 +31,11 @@ public struct HomeView: View {
             VStack(alignment: .leading, spacing: 18) {
                 // Header Strip
                 HStack(alignment: .center, spacing: 12) {
+                    AppBrandIconView(size: 42)
                     VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 8) {
-                            Text("Folder Studio")
-                                .font(.system(size: 24, weight: .bold, design: .rounded))
-                                .foregroundStyle(StudioTheme.inkPrimary(scheme))
-                            if appState.licenseManager.isPro {
-                                AmberProBadge(text: "PRO")
-                            } else {
-                                Text("FREE")
-                                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                                    .foregroundStyle(StudioTheme.deepIndigo)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2.5)
-                                    .background(Capsule().fill(StudioTheme.indigoWash(scheme)))
-                            }
-                        }
+                        Text("Folder Studio")
+                            .font(.system(size: 24, weight: .bold, design: .rounded))
+                            .foregroundStyle(StudioTheme.inkPrimary(scheme))
                         Text("Personalize your Mac folders with photos, emojis, SVGs, and custom compositions.")
                             .font(.system(size: 13))
                             .foregroundStyle(StudioTheme.inkSecondary(scheme))
@@ -70,8 +59,8 @@ public struct HomeView: View {
                     }
                 }
 
-                // 3-Column KPI Strip (Clean modular metric aesthetic in Pure Apple White + Indigo + Black + Amber)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
+                // 3-Column Adaptive KPI Strip (wraps gracefully on small windows)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 195), spacing: 12)], spacing: 12) {
                     KPIMetricCard(
                         title: "Customized Folders",
                         value: "\(customizedFoldersCount)",
@@ -88,7 +77,7 @@ public struct HomeView: View {
                     KPIMetricCard(
                         title: "Saved Designs",
                         value: "\(appState.designs.count)",
-                        subtitle: appState.licenseManager.isPro ? "Unlimited" : "/ \(LicenseManager.freeDesignLimit) free",
+                        subtitle: "Unlimited",
                         badgeText: nil
                     ) {
                         StudioMiniSparkline(values: [2, 3, 2, 4, 3, 5, 4, 3, 6, 4, 8, Double(max(appState.designs.count + 3, 5))])
@@ -124,7 +113,7 @@ public struct HomeView: View {
                             .buttonStyle(.plain)
                         }
 
-                        HStack(spacing: 24) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 16)], alignment: .leading, spacing: 14) {
                             StudioRingMetric(
                                 progress: min(1.0, Double(appState.iconCatalog.allIcons.count) / 320.0),
                                 icon: "folder.fill",
@@ -133,8 +122,6 @@ public struct HomeView: View {
                                 value: "\(appState.iconCatalog.allIcons.count)",
                                 subtitle: "10 curated collections"
                             )
-
-                            Divider().frame(height: 44)
 
                             StudioRingMetric(
                                 progress: min(1.0, Double(appState.emojiCatalog.allEmojis.count) / 260.0),
@@ -145,51 +132,26 @@ public struct HomeView: View {
                                 subtitle: appState.preferredEmojiProvider.displayName
                             )
 
-                            Divider().frame(height: 44)
-
                             StudioRingMetric(
                                 progress: min(1.0, Double(max(appState.uploadedImages.count, 1)) / 20.0),
                                 icon: "photo.fill",
-                                accent: StudioTheme.richBlack,
+                                accent: scheme == .dark ? .white : StudioTheme.richBlack,
                                 title: "My Images",
                                 value: "\(appState.uploadedImages.count)",
                                 subtitle: "Non-destructive originals"
                             )
-
-                            Spacer()
                         }
 
                         Divider()
 
-                        // Quick Creation Entry Points
-                        HStack(spacing: 10) {
-                            QuickLaunchTile(
-                                icon: "photo.badge.plus",
-                                title: "Photo to Folder",
-                                subtitle: "PNG, HEIC, WEBP, SVG",
-                                accent: StudioTheme.deepIndigo
-                            ) { appState.selectedSection = .myImages }
-
-                            QuickLaunchTile(
-                                icon: "face.smiling.inverse",
-                                title: "Emoji Folder",
-                                subtitle: "Apple & Twemoji",
-                                accent: StudioTheme.warmAmber
-                            ) { appState.selectedSection = .emojiStudio }
-
-                            QuickLaunchTile(
-                                icon: "square.stack.3d.up.fill",
-                                title: "Bulk Customize",
-                                subtitle: "Auto-match folders",
-                                accent: StudioTheme.richBlack
-                            ) { appState.selectedSection = .bulkEditor }
-
-                            QuickLaunchTile(
-                                icon: "arrow.uturn.backward.circle.fill",
-                                title: "Restore Backups",
-                                subtitle: "One-click revert",
-                                accent: StudioTheme.amberDeep
-                            ) { appState.selectedSection = .backupRestore }
+                        // Quick Creation Entry Points (clean 2x2 on narrow windows, 4x1 on wide — no orphan tiles!)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 10) {
+                                quickLaunchTiles
+                            }
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                                quickLaunchTiles
+                            }
                         }
                     }
                 }
@@ -231,7 +193,7 @@ public struct HomeView: View {
                         .buttonStyle(.plain)
                     }
 
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 6), spacing: 10) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 112, maximum: 155), spacing: 10)], spacing: 10) {
                         ForEach(featuredIcons) { icon in
                             VStack(spacing: 6) {
                                 AsyncLibraryIconView(item: icon, imageService: appState.imageService, size: 68)
@@ -321,6 +283,37 @@ public struct HomeView: View {
     private var featuredIcons: [IconItem] {
         let ids = ["3d-indigo-studio", "dev-code", "per-photos", "aes-lavender", "min-white-indigo", "3d-amber-gold"]
         return ids.compactMap { appState.iconCatalog.icon(withID: $0) }
+    }
+
+    @ViewBuilder
+    private var quickLaunchTiles: some View {
+        QuickLaunchTile(
+            icon: "photo.badge.plus",
+            title: "Photo to Folder",
+            subtitle: "PNG, HEIC, WEBP, SVG",
+            accent: StudioTheme.deepIndigo
+        ) { appState.selectedSection = .myImages }
+
+        QuickLaunchTile(
+            icon: "face.smiling.inverse",
+            title: "Emoji Folder",
+            subtitle: "Apple & Twemoji",
+            accent: StudioTheme.warmAmber
+        ) { appState.selectedSection = .emojiStudio }
+
+        QuickLaunchTile(
+            icon: "square.stack.3d.up.fill",
+            title: "Bulk Customize",
+            subtitle: "Auto-match folders",
+            accent: StudioTheme.richBlack
+        ) { appState.selectedSection = .bulkEditor }
+
+        QuickLaunchTile(
+            icon: "arrow.uturn.backward.circle.fill",
+            title: "Restore Backups",
+            subtitle: "One-click revert",
+            accent: StudioTheme.amberDeep
+        ) { appState.selectedSection = .backupRestore }
     }
 }
 

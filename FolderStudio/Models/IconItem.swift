@@ -80,7 +80,6 @@ public struct IconItem: Identifiable, Hashable, Sendable {
     public let accentBadge: String?
     public let badgeColor: CodableColor?
     public let tags: [String]
-    public let isPro: Bool
 
     public init(
         id: String,
@@ -94,8 +93,7 @@ public struct IconItem: Identifiable, Hashable, Sendable {
         emblemColor: CodableColor = .pureWhite,
         accentBadge: String? = nil,
         badgeColor: CodableColor? = nil,
-        tags: [String] = [],
-        isPro: Bool = false
+        tags: [String] = []
     ) {
         self.id = id
         self.title = title
@@ -109,7 +107,6 @@ public struct IconItem: Identifiable, Hashable, Sendable {
         self.accentBadge = accentBadge
         self.badgeColor = badgeColor
         self.tags = tags
-        self.isPro = isPro
     }
 
     public func toIconDocument() -> IconDocument {

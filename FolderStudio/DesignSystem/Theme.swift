@@ -376,21 +376,60 @@ public struct StudioRingMetric: View {
     }
 }
 
-public struct AmberProBadge: View {
-    public var text: String = "PRO"
-    public init(text: String = "PRO") { self.text = text }
+@MainActor
+public enum AppBrandIcon {
+    /// Resolves the canonical Folder Studio app icon (`AppIcon.png` / `AppIcon.icns`) from the app bundle or dev workspace.
+    public static let nsImage: NSImage? = {
+        let fm = FileManager.default
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png"),
+           let img = NSImage(contentsOf: url) {
+            return img
+        }
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let img = NSImage(contentsOf: url) {
+            return img
+        }
+        let cwd = URL(fileURLWithPath: fm.currentDirectoryPath)
+        let devCandidates = [
+            cwd.appendingPathComponent("FolderStudio/Resources/AppIcon.png"),
+            cwd.appendingPathComponent("Branding/AppIcon-1024.png")
+        ]
+        for url in devCandidates where fm.fileExists(atPath: url.path) {
+            if let img = NSImage(contentsOf: url) {
+                return img
+            }
+        }
+        return nil
+    }()
+}
+
+public struct AppBrandIconView: View {
+    public let size: CGFloat
+
+    public init(size: CGFloat = 34) {
+        self.size = size
+    }
 
     public var body: some View {
-        Text(text)
-            .font(.system(size: 9.5, weight: .heavy, design: .rounded))
-            .tracking(0.5)
-            .foregroundStyle(StudioTheme.richBlack)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(StudioTheme.warmAmber)
-            )
+        Group {
+            if let img = AppBrandIcon.nsImage {
+                Image(nsImage: img)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    // Compensate for standard macOS 100px Dock squircle margin so icon aligns crisply inside UI chrome
+                    .scaleEffect(1.16)
+            } else {
+                RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+                    .fill(StudioTheme.deepIndigo)
+                    .overlay(
+                        Image(systemName: "folder.fill")
+                            .font(.system(size: size * 0.44, weight: .bold))
+                            .foregroundStyle(.white)
+                    )
+            }
+        }
+        .frame(width: size, height: size)
     }
 }
 
@@ -463,7 +502,7 @@ public struct ColorSwatchRow: View {
     }
 
     public var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(24), spacing: 7), count: 8), spacing: 7) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 22, maximum: 26), spacing: 7)], alignment: .leading, spacing: 7) {
             ForEach(swatches, id: \.hexString) { swatch in
                 let isSelected = swatch.hexString == selectedColor.hexString
                 Button {

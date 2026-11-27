@@ -10,10 +10,10 @@ public struct FolderStudioApp: App {
     public var body: some Scene {
         WindowGroup("Folder Studio") {
             ContentView(appState: appState)
-                .frame(minWidth: 1060, minHeight: 680)
+                .frame(minWidth: 880, minHeight: 580)
         }
         .windowStyle(.automatic)
-        .defaultSize(width: 1280, height: 820)
+        .defaultSize(width: 1220, height: 780)
         .commands {
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") {
@@ -57,7 +57,7 @@ public struct FolderStudioApp: App {
                 Button("Undo Last Folder Icon Change") {
                     appState.undoLastFolderChange()
                 }
-                .disabled(appState.folderIconService.recentUndoActions.isEmpty)
+                .disabled(!appState.canUndoFolderChange)
 
                 Divider()
 
